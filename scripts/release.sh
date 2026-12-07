@@ -42,6 +42,7 @@ sign_flags="--timestamp"
 
 log "Building universal Release (version ${VERSION:-from project.yml}, build $BUILD_NUMBER)"
 rm -rf "$DERIVED"
+mkdir -p "$(dirname "$DERIVED")"   # the log lives next to it; build/ doesn't exist on a fresh checkout
 set -o pipefail
 xcodebuild build \
   -project RemoteMac.xcodeproj -scheme RemoteMac -configuration Release \
