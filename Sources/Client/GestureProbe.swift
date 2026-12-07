@@ -1,24 +1,25 @@
 import AppKit
 import CoreGraphics
 
-/// 触控板手势**诊断探针 v2**(非生产代码,只在 `REMOTEMAC_GESTURE_PROBE=1` 时启用)。
+/// Trackpad gesture **diagnostic probe v2** (not production code; enabled only with `REMOTEMAC_GESTURE_PROBE=1`).
 ///
-/// v1 已证实:dock-swipe(type=30)事件 session/HID 两层都能 tap 到,phase 走 1→2→8,
-/// 而 progress(124)/velocityX(129) 用 `getIntegerValueField` 读全是 0。
-/// 强假设:这些是 **−1…1 的浮点字段**,被 int 读取截断成 0 → 方向丢失。
+/// v1 established: dock-swipe (type=30) events can be tapped at both the session and HID level,
+/// phase goes 1→2→8, but progress(124)/velocityX(129) read via `getIntegerValueField` are all 0.
+/// Strong hypothesis: these are **floating-point fields in −1…1**, truncated to 0 by the int
+/// read → the direction is lost.
 ///
-/// v2 目标:**定位真正承载「左/右方向」的字段**。只挂 session tap、只看 type=30、
-/// 把 113…150 一圈字段用 `getDoubleValueField` 读出来、**只打非零的**,并把 124/129
-/// 同时用 int 和 double 读出来对照(验证截断)。做一次缓慢的左滑、右滑,
-/// 看哪个字段的符号随方向翻转 —— 那就是方向字段。
+/// v2 goal: **find the field that actually carries left/right direction**. Only a session tap,
+/// only type=30; read fields 113…150 with `getDoubleValueField`, **print only non-zero ones**,
+/// and read 124/129 as both int and double side by side (to confirm truncation). Swipe slowly
+/// left, then right, and see which field's sign flips with direction: that is the direction field.
 enum GestureProbe {
     private static var port: CFMachPort?
     private static var source: CFRunLoopSource?
     private static var logged = 0
-    private static let maxLog = 400        // 防跑飞:打满即停
+    private static let maxLog = 400        // runaway guard: stop once reached
 
     private static let typeDockControl: UInt32 = 30
-    // 已单独打印,不参与「非零字段」扫描。
+    // Printed separately; excluded from the non-zero field scan.
     private static let known: Set<UInt32> = [123, 132]
 
     static func start() {
@@ -28,10 +29,10 @@ enum GestureProbe {
         emit("Look for the f<num> whose sign flips between left and right: that is the direction.")
         emit("=============================================================")
 
-        let mask = CGEventMask(1) << typeDockControl   // 只要 type=30
+        let mask = CGEventMask(1) << typeDockControl   // type=30 only
         let cb: CGEventTapCallBack = { _, type, event, _ in
             GestureProbe.handle(type: type, event: event)
-            return Unmanaged.passUnretained(event)     // 纯观察,放行
+            return Unmanaged.passUnretained(event)     // observe only, pass through
         }
         guard let p = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
@@ -58,11 +59,11 @@ enum GestureProbe {
         let phase = intField(event, 132)
         let axis = intField(event, 123)
 
-        // 124 / 129 同时 int+double 读,验证「截断」假设。
+        // Read 124 / 129 as both int and double to test the truncation hypothesis.
         let i124 = intField(event, 124), d124 = dblField(event, 124)
         let i129 = intField(event, 129), d129 = dblField(event, 129)
 
-        // 113…150 扫描,挑出非零(double)字段。
+        // Scan 113…150 and pick out non-zero (double) fields.
         var nonZero: [String] = []
         for f: UInt32 in 113...150 where !known.contains(f) {
             let d = dblField(event, f)

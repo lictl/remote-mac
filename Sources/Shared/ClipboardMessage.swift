@@ -1,9 +1,9 @@
 import Foundation
 
-/// 剪贴板同步消息(纯文本)——与视频/音频复用同一条连接,按 4 字节 magic `ZKC1` 区分。
-/// 双向流动(Host↔Client)。线格式:`magic(4B "ZKC1") | UTF-8 文本字节`。
+/// Clipboard sync message (plain text). Shares the connection with video/audio, identified by the 4-byte magic `ZKC1`.
+/// Flows both ways (Host↔Client). Wire format: `magic(4B "ZKC1") | UTF-8 text bytes`.
 ///
-/// 与 InputEvent 不冲突:InputEvent 首字节是 tag(1..6),绝不会等于 'Z'(0x5A),故同一反向通道里可共存。
+/// No clash with InputEvent: its first byte is a tag (1..6), never 'Z' (0x5A), so both can share the back channel.
 enum ClipboardMessage {
     static let magic: [UInt8] = [0x5A, 0x4B, 0x43, 0x31] // "ZKC1"
 
@@ -13,7 +13,7 @@ enum ClipboardMessage {
         return d
     }
 
-    /// magic 不符返回 nil;其余按 UTF-8 解(非法字节用替换符,不失败)。
+    /// nil on a bad magic; otherwise decodes as UTF-8 (invalid bytes become replacement characters, never fails).
     static func decode(_ data: Data) -> String? {
         guard data.count >= 4, Array(data.prefix(4)) == magic else { return nil }
         return String(decoding: data.dropFirst(4), as: UTF8.self)

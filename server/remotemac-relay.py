@@ -1,35 +1,56 @@
 #!/usr/bin/env python3
 """
-RemoteMac WAN 中转 relay —— 跑在公网 VPS 上,把两台 Mac(Host 被控 / Client 远控)按房间号配对、
-字节级双向转发。两端都【出站】连本服务器,故不惧家里双层 NAT + 无公网(出站连接天然穿透 NAT)。
+RemoteMac WAN relay. Runs on a public VPS, pairs two Macs (the host being
+controlled and the client controlling it) by room code, and forwards bytes
+both ways. Both ends connect OUTBOUND to this server, so double NAT and no
+public IP at home are fine (outbound connections traverse NAT naturally).
 
-适配用户实际网络:P2P 直连打不通 → 本就得中转 → 直接中转,比 WebRTC+coturn 简单一个数量级,
-且 Host/Client 的封包/分帧(VideoFramePacket/AudioPacket/InputEvent/StreamFramer)一行不用改,
-原样穿过本中转。
+Fits the user's real network: direct P2P cannot get through, so relaying is
+needed anyway. Relaying directly is an order of magnitude simpler than
+WebRTC + coturn, and the host/client packet framing (VideoFramePacket /
+AudioPacket / InputEvent / StreamFramer) passes through unchanged.
 
-协议(v2):连上后先发一行 ASCII 握手 `ZKRELAY <HOST|CLIENT> <ROOM> <TOKEN>\n`,之后即长度前缀帧双向转发。
-ROOM 是远控码(配对用);TOKEN 是两端由**配对口令**派生的房间令牌(32 位十六进制)。
-准入规则(防"只知道远控码"的陌生人踢人/占位):
-  - **记住被控端**:某房间第一次有 HOST 加入时,记下它的令牌(内存,ROOM_MEMORY_TTL 内有效、
-    房间每次被使用都续期)。此后该房间只认这个令牌——HOST 短暂离线(断线重连/重启/关开关)期间,
-    冒名者也既进不来、也挤不走在等的控制端;
-  - 令牌不符的加入者收到 ZKRX 拒绝帧后被断开,**绝不顶掉**在场者;
-  - 例外:从未有 HOST 用过的房间里只有 CLIENT 时,HOST 以自己的令牌为准(令牌不符的 CLIENT
-    被拒)——防止一个配错口令的控制端把被控端挡在门外;
-  - 同角色、同令牌的重连顶掉旧连接(同一台设备断线重连);
-  - 对端发来的、形似中转控制帧(5 字节 ZKR*)的帧不转发——控制帧只能由中转自己发。
-剩余风险:有人在被控端**第一次**用某个新远控码之前抢先以 HOST 占住它(需事先知道这个码);
-被控端会提示"远控码被占用",刷新远控码即可。令牌明文上链路,链路窃听者可重放它进入房间
-(但仍解不开、伪造不了会话)。
-TOKEN 推不出会话密钥;中转仍只是转发密文。
+Protocol (v2): after connecting, send one ASCII handshake line
+`ZKRELAY <HOST|CLIENT> <ROOM> <TOKEN>\n`; after that, length-prefixed frames
+are forwarded both ways.
+ROOM is the remote code (used for pairing); TOKEN is the room token both ends
+derive from the **pairing passphrase** (32 hex chars).
+Admission rules (stop a stranger who only knows the remote code from kicking
+peers out or squatting the room):
+  - **Remember the host**: the first time a HOST joins a room, remember its
+    token (in memory, valid for ROOM_MEMORY_TTL, renewed each time the room
+    is used). From then on the room accepts only that token. While the HOST
+    is briefly offline (reconnect / restart / toggled off), an impostor can
+    neither get in nor push out a waiting client;
+  - a joiner with a mismatched token gets a ZKRX reject frame and is
+    disconnected; it **never displaces** whoever is present;
+  - exception: in a room no HOST has ever used, where only a CLIENT is
+    present, the HOST's token wins (the mismatched CLIENT is rejected). This
+    stops a client with a wrong passphrase from locking the host out;
+  - a reconnect with the same role and same token displaces the old
+    connection (the same device reconnecting);
+  - frames from a peer that look like relay control frames (5-byte ZKR*)
+    are not forwarded; only the relay itself may send control frames.
+Residual risk: someone who already knows a new remote code can grab it as
+HOST before the host uses it for the **first** time; the host then shows
+"remote code taken" and the user just refreshes the remote code. The token
+crosses the link in plaintext, so an eavesdropper on the link can replay it
+to enter the room (but still cannot decrypt or forge the session).
+The session key cannot be derived from TOKEN; the relay still only forwards
+ciphertext.
 
-实时策略:某端没有对端在场时,其数据直接丢弃(实时流不缓存旧帧)。
+Real-time policy: when one end has no peer present, its data is dropped
+(a real-time stream does not buffer stale frames).
 
-安全模型:两端 app 自带**端到端加密 + 认证握手**(ChaCha20-Poly1305,会话密钥由配对口令与双方随机数
-经 HKDF 派生,口令绝不发给本中转)——本中转只看得到明文的长度前缀、房间码、房间令牌与密文,
-无法解密/篡改会话内容。
+Security model: both apps have built-in **end-to-end encryption plus an
+authenticated handshake** (ChaCha20-Poly1305; the session key is derived via
+HKDF from the pairing passphrase and both sides' nonces, and the passphrase is
+never sent to this relay). The relay sees only the plaintext length prefixes,
+room code, room token and ciphertext; it cannot decrypt or tamper with the
+session.
 
-用法:python3 remotemac-relay.py [PORT]   (默认 7777;记得在主机商安全组放行该 TCP 端口)
+Usage: python3 remotemac-relay.py [PORT]   (default 7777; remember to open
+that TCP port in your hosting provider's security group)
 """
 import asyncio
 import logging
@@ -39,21 +60,22 @@ import sys
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 7777
 HANDSHAKE_TIMEOUT = 15
 CHUNK = 65536
-# 视频向:对端写缓冲超此阈值=消费者跟不上(窄链路)→ 丢帧,保实时、防反压把上游也堵断。
+# Video direction: peer write buffer above this = consumer can't keep up (narrow link)
+# → drop frames to stay real-time and keep backpressure from stalling upstream too.
 DROP_THRESHOLD = 1024 * 1024  # 1MB
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 log = logging.getLogger("remotemac-relay")
 
 # room -> { "HOST": writer_or_None, "CLIENT": writer_or_None, "token": str }
-# (不用 PEP585/604 类型注解,兼容 VPS 上较老的 Python 3.7+)
+# (no PEP 585/604 type annotations, to stay compatible with older Python 3.7+ on VPSes)
 peers = {}
 
 ROOM_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 TOKEN_RE = re.compile(r"^[0-9a-f]{32}$")
 REJECT_TOKEN_MISMATCH = 1
 
-# room -> (host_token, last_used_monotonic):见上"记住被控端"。
+# room -> (host_token, last_used_monotonic): see "Remember the host" above.
 ROOM_MEMORY_TTL = 7 * 24 * 3600
 ROOM_MEMORY_MAX = 100000
 host_tokens = {}
@@ -72,24 +94,24 @@ def remembered_token(room):
 
 def remember_host(room, token):
     if room not in host_tokens and len(host_tokens) >= ROOM_MEMORY_MAX:
-        # 满了:丢掉最久未用的一条(粗略 LRU,足够应付个人中转)
+        # Full: drop the least recently used entry (rough LRU, enough for a personal relay)
         oldest = min(host_tokens, key=lambda r: host_tokens[r][1])
         host_tokens.pop(oldest, None)
     host_tokens[room] = (token, asyncio.get_event_loop().time())
 
 
 def is_relay_control(frame):
-    """形似中转控制帧(长度 5 且以 ZKR 开头):只允许中转自己发,对端发来的一律丢弃。"""
+    """Looks like a relay control frame (length 5, starts with ZKR): only the relay may send these; any from a peer are dropped."""
     return len(frame) == 4 + 5 and frame[4:7] == b"ZKR"
 
 
 def presence_frame(present):
-    """中转控制帧:告知对端在不在线。线格式 = 4 字节大端长度(5) + b'ZKRL' + present(1)。"""
+    """Relay control frame telling an end whether its peer is online. Wire format = 4-byte big-endian length (5) + b'ZKRL' + present (1)."""
     return (5).to_bytes(4, "big") + b"ZKRL" + (b"\x01" if present else b"\x00")
 
 
 def reject_frame(reason):
-    """中转拒绝帧:4 字节大端长度(5) + b'ZKRX' + reason(1)。收到后端会提示"口令不符/远控码被占用"。"""
+    """Relay reject frame: 4-byte big-endian length (5) + b'ZKRX' + reason (1). On receipt the app shows "passphrase mismatch / remote code taken"."""
     return (5).to_bytes(4, "big") + b"ZKRX" + bytes([reason])
 
 
@@ -113,8 +135,9 @@ def _notify(writer, present):
 
 async def handle(reader, writer):
     addr = writer.get_extra_info("peername")
-    # 1) 握手行。ValueError:readline 在行长超过 asyncio 流默认 limit(64KB)时抛——
-    #    乱连的非RemoteMac客户端常触发;不接住会让本协程带异常退出且 writer 永不关闭(连接泄漏)。
+    # 1) Handshake line. ValueError: readline raises it when the line exceeds the asyncio
+    #    stream's default limit (64KB). Random non-RemoteMac clients trigger it often; if not
+    #    caught, this coroutine exits with an exception and the writer is never closed (leak).
     try:
         line = await asyncio.wait_for(reader.readline(), timeout=HANDSHAKE_TIMEOUT)
     except (asyncio.TimeoutError, ConnectionError, ValueError):
@@ -123,7 +146,7 @@ async def handle(reader, writer):
     parts = line.decode("ascii", "ignore").strip().split()
     if (len(parts) != 4 or parts[0] != "ZKRELAY" or parts[1] not in ("HOST", "CLIENT")
             or not ROOM_RE.match(parts[2]) or not TOKEN_RE.match(parts[3])):
-        log.info("拒绝 %s:握手非法(旧版客户端?)%r", addr, line[:64])
+        log.info("Rejected %s: invalid handshake (old client?) %r", addr, line[:64])
         writer.close()
         return
     role, room, token = parts[1], parts[2], parts[3]
@@ -131,27 +154,28 @@ async def handle(reader, writer):
 
     known = remembered_token(room)
     if known is not None and known != token:
-        log.info("拒绝 %s %s:room=%s 令牌与记住的被控端不符", addr, role, room)
+        log.info("Rejected %s %s: room=%s token does not match the remembered host", addr, role, room)
         await _reject(writer, REJECT_TOKEN_MISMATCH)
         return
     slot = peers.get(room)
     if slot is not None and slot["token"] != token:
         if role == "HOST" and slot["HOST"] is None and known is None:
-            # 只有(令牌不符的)CLIENT 在场:被控端为准,拒掉那个 CLIENT。
-            # 先同步换成新房间(以 HOST 令牌为准),再 await 拒绝旧 CLIENT——避免 await 期间被别人插队建房。
+            # Only a (mismatched-token) CLIENT is present: the host wins, reject that CLIENT.
+            # Swap in the new room (keyed to the HOST token) synchronously first, then await the
+            # old CLIENT's rejection, so nobody can sneak in and create the room during the await.
             stale = slot["CLIENT"]
-            log.info("room=%s HOST 到场,拒绝令牌不符的 CLIENT", room)
+            log.info("room=%s HOST arrived, rejecting CLIENT with mismatched token", room)
             slot = {"HOST": None, "CLIENT": None, "token": token}
             peers[room] = slot
             if stale is not None:
                 asyncio.ensure_future(_reject(stale, REJECT_TOKEN_MISMATCH))
         else:
-            log.info("拒绝 %s %s:room=%s 令牌不符", addr, role, room)
+            log.info("Rejected %s %s: room=%s token mismatch", addr, role, room)
             await _reject(writer, REJECT_TOKEN_MISMATCH)
             return
     if slot is None:
         slot = peers.setdefault(room, {"HOST": None, "CLIENT": None, "token": token})
-    # 同角色、同令牌重连:踢掉旧连接(同一台设备断线重连)
+    # Same role, same token reconnecting: kick the old connection (same device reconnecting)
     if slot[role] is not None:
         try:
             slot[role].close()
@@ -161,16 +185,19 @@ async def handle(reader, writer):
     if role == "HOST":
         remember_host(room, token)
     peer = slot[other]
-    log.info("%s 加入 room=%s（%s）；对端%s", role, room, addr, "在场" if peer else "未到")
-    # 在线状态:告诉自己对端在不在,并告诉对端"我来了"。
+    log.info("%s joined room=%s (%s); peer %s", role, room, addr, "present" if peer else "absent")
+    # Presence: tell this end whether the peer is here, and tell the peer "I'm here".
     _notify(writer, peer is not None)
     _notify(peer, True)
 
-    # 2) 持续读本端,按【4 字节大端长度前缀】切出完整帧,只转发完整帧。
-    #    关键:字节级转发会让"中途加入的一方"从某帧中间收起 → 分帧器永久错位 → 黑屏。
-    #    按帧边界转发,则任何时刻加入的对端都从帧边界对齐。无对端时整帧丢弃(实时流)。
+    # 2) Keep reading this end, cut complete frames on the 4-byte big-endian length prefix,
+    #    and forward only complete frames.
+    #    Key point: byte-level forwarding would let a peer that joins midway start reading
+    #    in the middle of a frame → the framer is permanently misaligned → black screen.
+    #    Forwarding on frame boundaries keeps a peer joining at any time aligned. With no
+    #    peer, whole frames are dropped (real-time stream).
     buf = bytearray()
-    MAX_FRAME = 16 * 1024 * 1024  # 安全上限,防错位/垃圾长度撑爆内存
+    MAX_FRAME = 16 * 1024 * 1024  # safety cap so misaligned/garbage lengths can't blow up memory
     try:
         while True:
             data = await reader.read(CHUNK)
@@ -180,50 +207,50 @@ async def handle(reader, writer):
             while len(buf) >= 4:
                 flen = int.from_bytes(buf[0:4], "big")
                 if flen > MAX_FRAME:
-                    log.info("%s room=%s 帧长异常 %d → 断开", role, room, flen)
+                    log.info("%s room=%s bad frame length %d → disconnecting", role, room, flen)
                     raise ConnectionError("bad frame length")
                 total = 4 + flen
                 if len(buf) < total:
-                    break  # 半帧,留待下次补齐
+                    break  # partial frame, wait for the rest
                 frame = bytes(buf[0:total])
                 del buf[0:total]
                 cur = peers.get(room)
                 if cur is None or cur.get(role) is not writer:
-                    # 本连接已被顶替/拒绝(房间已换主):不再转发它的任何帧,等它断开即可。
+                    # This connection was displaced/rejected (room changed owner): forward nothing more, just wait for it to close.
                     raise ConnectionError("evicted")
                 dst = cur.get(other)
                 if dst is not None and not is_relay_control(frame):
                     if role == "HOST":
-                        # 视频向(Host→Client):慢链路丢帧不阻塞;写缓冲未堆积才发,堆了就丢本帧。
+                        # Video direction (Host→Client): on a slow link drop instead of blocking; send only if the write buffer isn't backed up, else drop this frame.
                         tr = dst.transport
                         if tr is None or tr.get_write_buffer_size() < DROP_THRESHOLD:
                             dst.write(frame)
                     else:
-                        # 输入向(Client→Host):低频且不可丢,正常写+背压。
+                        # Input direction (Client→Host): low rate and must not be dropped, so normal write + backpressure.
                         dst.write(frame)
                         await dst.drain()
     except (ConnectionError, asyncio.CancelledError):
         pass
     finally:
-        # 仅当槽位仍是自己时才清空(避免误清掉替换进来的新连接)
+        # Clear the slot only if it's still ours (don't wipe a newer connection that replaced us)
         cur = peers.get(room, {})
         if cur.get(role) is writer:
             cur[role] = None
             if role == "HOST":
-                remember_host(room, token)   # 续期:记忆期从被控端最后一次在场算起
-            _notify(cur.get(other), False)   # 告诉对端"我走了"
+                remember_host(room, token)   # renew: the memory period counts from the host's last presence
+            _notify(cur.get(other), False)   # tell the peer "I'm gone"
             if cur.get("HOST") is None and cur.get("CLIENT") is None:
                 peers.pop(room, None)
         try:
             writer.close()
         except Exception:
             pass
-        log.info("%s 离开 room=%s", role, room)
+        log.info("%s left room=%s", role, room)
 
 
 async def main():
     server = await asyncio.start_server(handle, "0.0.0.0", PORT)
-    log.info("RemoteMac中转已启动,监听 0.0.0.0:%d", PORT)
+    log.info("RemoteMac relay started, listening on 0.0.0.0:%d", PORT)
     async with server:
         await server.serve_forever()
 

@@ -1,20 +1,20 @@
 import AppKit
 
-/// 被控端菜单栏图标 + 菜单。被控端以菜单栏常驻(无 Dock 图标),这里是它的主要入口。
+/// Host menu bar icon and menu. The host lives in the menu bar (no Dock icon), so this is its main entry point.
 ///
-/// 菜单每次打开时按 `state()` 重建(状态随时在变:连接、远控码、权限、登录项),
-/// 动作经闭包交回 HostController。
+/// The menu is rebuilt from `state()` each time it opens (connection, remote code, permissions
+/// and login item all change at any time); actions are handed back to HostController via closures.
 final class HostStatusBar: NSObject, NSMenuDelegate {
     struct State {
         var serving: Bool
         var connected: Bool
-        /// 外网远控码;局域网为 nil。
+        /// WAN remote code; nil on the LAN.
         var roomCode: String?
-        /// 配对口令可复制(钥匙串里有、且不是来自配置文件)。
+        /// The pairing passphrase can be copied (it is in the keychain, not from the config file).
         var canCopySecret: Bool
         var permissionsReady: Bool
         var launchAtLogin: AppLifecycle.LoginItemState
-        /// 临时告警(如"远控码被占用"),有则显示在菜单顶部。
+        /// Temporary warning (e.g. "remote code already in use"), shown at the top of the menu if set.
         var notice: String?
     }
 
@@ -50,7 +50,7 @@ final class HostStatusBar: NSObject, NSMenuDelegate {
         NSStatusBar.system.removeStatusItem(item)
     }
 
-    /// 按当前状态更新图标与悬停提示(状态变化时由 HostController 调)。
+    /// Updates the icon and tooltip from the current state (HostController calls this on state changes).
     func refreshIcon() {
         let s = state()
         let symbol: String
@@ -71,9 +71,9 @@ final class HostStatusBar: NSObject, NSMenuDelegate {
         item.button?.toolTip = tip
     }
 
-    // MARK: - 菜单
+    // MARK: - Menu
 
-    /// 菜单只有一个(`self.menu`);参数即它本身,统一操作 `self.menu`。
+    /// There is only one menu (`self.menu`); the parameter is that same menu, so we work on `self.menu`.
     func menuNeedsUpdate(_: NSMenu) {
         let s = state()
         menu.removeAllItems()
@@ -131,7 +131,7 @@ final class HostStatusBar: NSObject, NSMenuDelegate {
     }
 }
 
-/// 以闭包为动作的菜单项(省去为每项写 @objc 选择器)。
+/// Menu item whose action is a closure (saves writing an @objc selector per item).
 private final class ClosureMenuItem: NSMenuItem {
     private let handler: () -> Void
 

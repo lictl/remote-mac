@@ -1,11 +1,14 @@
 import Foundation
 
-/// 链路反馈消息(Client→Host)——Client 上报近 1 秒**收到的视频帧率**,供 Host 自适应码率。
-/// 走反向通道(与输入/剪贴板复用),magic `ZKFB`。线格式:`magic(4B) | fps(2B LE UInt16)`。
+/// Link feedback message (Client→Host): the client reports the **video frame rate it received**
+/// over the last second, for the host's adaptive bitrate. Travels on the back channel (shared with
+/// input/clipboard), magic `ZKFB`. Wire format: `magic(4B) | fps(2B LE UInt16)`.
 ///
-/// 为何上报 fps:中转对慢下行**丢视频帧**(不回压 Host),故 Host 自身看不到下行拥塞;
-/// 但下行拥塞会让 Client 收到的帧率掉下来。Host 比较"自己发的 fps"与"Client 收的 fps",
-/// 比值 <1 即丢帧/拥塞 → 降码率(帧更小→中转少丢→Client 帧率回升)。同时也间接反映上行拥塞。
+/// Why report fps: the relay **drops video frames** for a slow downlink (it doesn't apply
+/// backpressure to the host), so the host can't see downlink congestion itself, but that
+/// congestion lowers the frame rate the client receives. The host compares the fps it sent with
+/// the fps the client received; a ratio < 1 means loss/congestion → lower the bitrate (smaller
+/// frames → fewer relay drops → client frame rate recovers). It also indirectly reflects uplink congestion.
 enum FeedbackMessage {
     static let magic: [UInt8] = [0x5A, 0x4B, 0x46, 0x42] // "ZKFB"
 

@@ -1,7 +1,7 @@
 import XCTest
 @testable import RemoteMac
 
-/// 多语言:英文为源语言,简体中文须完整。防止新加的界面文字漏翻、或删掉的文字在目录里残留。
+/// Localization: English is the source language and Simplified Chinese must be complete. Catches new UI text left untranslated and deleted text left behind in the catalog.
 final class LocalizationTests: XCTestCase {
     private static let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
 
@@ -11,7 +11,7 @@ final class LocalizationTests: XCTestCase {
         return try XCTUnwrap(json["strings"] as? [String: Any])
     }
 
-    /// 源码里所有 `String(localized: "…")` 的键(插值 \(…) → %@,\n → 换行)。
+    /// Keys of every `String(localized: "…")` in the sources (interpolation \(…) → %@, \n → newline).
     private func sourceKeys() throws -> Set<String> {
         let sources = Self.repo.appendingPathComponent("Sources")
         let files = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)!
@@ -55,7 +55,7 @@ final class LocalizationTests: XCTestCase {
         }
     }
 
-    /// 构建产物里中文确实生效(String Catalog 已编译进 zh-Hans.lproj)。
+    /// Chinese actually takes effect in the build product (the String Catalog is compiled into zh-Hans.lproj).
     func test_builtBundleContainsChinese() throws {
         let app = Bundle(for: AppDelegate.self)
         let zhPath = try XCTUnwrap(app.path(forResource: "zh-Hans", ofType: "lproj"))

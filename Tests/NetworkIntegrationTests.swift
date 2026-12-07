@@ -2,10 +2,10 @@ import Network
 import XCTest
 @testable import RemoteMac
 
-/// 真实套接字上的端到端测试(HostServer ↔ ClientConnection)。依赖 Bonjour / 本机 Python 中转,
-/// 默认跳过以保持 CI 确定性。本地运行:
-///   TEST_RUNNER_REMOTEMAC_NET_TESTS=1 xcodebuild test ...                       (局域网)
-///   TEST_RUNNER_REMOTEMAC_RELAY_SCRIPT=/abs/path/server/remotemac-relay.py xcodebuild test ...  (外网中转)
+/// End-to-end tests over real sockets (HostServer ↔ ClientConnection). They depend on Bonjour / a local Python relay,
+/// so they are skipped by default to keep CI deterministic. To run locally:
+///   TEST_RUNNER_REMOTEMAC_NET_TESTS=1 xcodebuild test ...                       (LAN)
+///   TEST_RUNNER_REMOTEMAC_RELAY_SCRIPT=/abs/path/server/remotemac-relay.py xcodebuild test ...  (WAN relay)
 final class NetworkIntegrationTests: XCTestCase {
     private let secret = PairingSecret.generate()
     private var host: HostServer!
@@ -29,7 +29,7 @@ final class NetworkIntegrationTests: XCTestCase {
 
     private var browsers: [HostBrowser] = []
 
-    /// 用真实的 HostBrowser 等到名为 `name` 的被控端出现。
+    /// Uses a real HostBrowser to wait until the host named `name` appears.
     private func discover(_ name: String, timeout: TimeInterval = 10) throws -> DiscoveredHost {
         let browser = HostBrowser()
         browsers.append(browser)
@@ -46,7 +46,7 @@ final class NetworkIntegrationTests: XCTestCase {
 
     private func uniqueName() -> String { "RemoteMac-Test-\(UUID().uuidString.prefix(6))" }
 
-    // MARK: - 局域网
+    // MARK: - LAN
 
     func test_lan_authenticatedSession_carriesInputBothWays() throws {
         try requireLAN()
@@ -60,14 +60,14 @@ final class NetworkIntegrationTests: XCTestCase {
         let name = uniqueName(), hostID = UUID().uuidString
         host.start(serviceName: name, hostID: hostID, keys: PairingKeys(secret: secret))
         let found = try discover(name)
-        XCTAssertEqual(found.name, name)   // 列表里显示的就是被控端广播的名字
+        XCTAssertEqual(found.name, name)   // the list shows the name the host advertises
         client.connect(to: found.endpoint, keys: PairingKeys(secret: secret))
         wait(for: [started, ready], timeout: 10)
         client.send(.key(keyCode: 0, down: true, modifiers: 0))
         host.sendClipboard("来自被控端")
         wait(for: [gotInput, gotClip], timeout: 5)
 
-        // 视频帧 → 控制端回执 → Host 节流器出队并得到往返样本
+        // Video frame → client ack → the Host pacer dequeues it and gets an RTT sample
         let gotVideo = expectation(description: "video")
         client.onPacket = { [client] p in client?.sendFrameAck(pts: p.pts); gotVideo.fulfill() }
         host.send(VideoFramePacket(pts: 4242, isKeyframe: true, parameterSets: [Data([1])], nalData: Data([2, 3])))
@@ -76,7 +76,7 @@ final class NetworkIntegrationTests: XCTestCase {
         wait(for: [expectation(for: acked, evaluatedWith: nil)], timeout: 5)
         XCTAssertEqual(host.videoPacer.stats().inFlight, 0)
 
-        // 会话结束 → Host 收到 onSessionEnded(上层据此释放按住的键)
+        // Session end → the Host gets onSessionEnded (the upper layer uses it to release held keys)
         let ended = expectation(description: "ended")
         host.onSessionEnded = { ended.fulfill() }
         client.stop()
@@ -87,19 +87,19 @@ final class NetworkIntegrationTests: XCTestCase {
         try requireLAN()
         makePair()
         let failed = expectation(description: "auth failed")
-        host.onSessionStarted = { XCTFail("口令不符不应建立会话") }
-        host.onInputEvent = { _ in XCTFail("未认证不应注入") }
+        host.onSessionStarted = { XCTFail("a passphrase mismatch must not establish a session") }
+        host.onInputEvent = { _ in XCTFail("unauthenticated input must not be injected") }
         client.onAuthFailed = { _ in failed.fulfill() }
-        client.onSessionReady = { XCTFail("不应认证成功") }
+        client.onSessionReady = { XCTFail("must not authenticate") }
         let name = uniqueName()
         host.start(serviceName: name, keys: PairingKeys(secret: secret))
         client.connect(to: try discover(name).endpoint, keys: PairingKeys(secret: "wrong"))
         wait(for: [failed], timeout: 10)
-        client.send(.key(keyCode: 0, down: true, modifiers: 0))   // 没有会话 → 必须被丢弃
+        client.send(.key(keyCode: 0, down: true, modifiers: 0))   // no session → must be dropped
         Thread.sleep(forTimeInterval: 0.5)
     }
 
-    /// 已认证会话进行中,陌生连接(不知道口令)连进来乱发 → 现有会话不受影响(不会被顶掉)。
+    /// While an authenticated session is active, a stranger (without the passphrase) connects and sends junk → the existing session is unaffected (not evicted).
     func test_lan_strangerCannotEvictActiveSession() throws {
         try requireLAN()
         makePair()
@@ -109,8 +109,8 @@ final class NetworkIntegrationTests: XCTestCase {
         host.start(serviceName: name, keys: PairingKeys(secret: secret))
         client.connect(to: try discover(name).endpoint, keys: PairingKeys(secret: secret))
         wait(for: [started], timeout: 10)
-        host.onSessionStarted = { XCTFail("陌生人不应建立会话") }
-        host.onSessionEnded = { XCTFail("陌生人不应顶掉现有会话") }
+        host.onSessionStarted = { XCTFail("a stranger must not establish a session") }
+        host.onSessionEnded = { XCTFail("a stranger must not evict the existing session") }
 
         let port = try XCTUnwrap(host.lanPort)
         let stranger = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
@@ -118,7 +118,7 @@ final class NetworkIntegrationTests: XCTestCase {
         stranger.stateUpdateHandler = { state in
             switch state {
             case .ready:
-                // 伪造握手:HELLO + 全零 CONFIRM,外加一条明文"输入事件"
+                // Forged handshake: HELLO + all-zero CONFIRM, plus a plaintext "input event"
                 var junk = StreamFramer.frame(ClientHandshake(keys: PairingKeys(secret: "guess")).helloMessage)
                 junk.append(StreamFramer.frame(Data([WireType.confirm.rawValue] + [UInt8](repeating: 0, count: 32))))
                 junk.append(StreamFramer.frame(InputEvent.key(keyCode: 0, down: true, modifiers: 0).encode()))
@@ -131,12 +131,12 @@ final class NetworkIntegrationTests: XCTestCase {
             default: break
             }
         }
-        host.onInputEvent = { _ in XCTFail("陌生人的输入不应被注入") }
+        host.onInputEvent = { _ in XCTFail("a stranger's input must not be injected") }
         stranger.start(queue: .global())
         wait(for: [strangerClosed], timeout: 5)
         stranger.cancel()
 
-        // 合法会话仍然可用
+        // The legitimate session still works
         let stillWorks = expectation(description: "legit input")
         host.onInputEvent = { e in if e == .mouseButton(button: 0, down: false) { stillWorks.fulfill() } }
         client.send(.mouseButton(button: 0, down: false))
@@ -144,7 +144,7 @@ final class NetworkIntegrationTests: XCTestCase {
         host.onSessionEnded = nil
     }
 
-    /// 同网两台被控端(各自的口令):控制端选哪台就只连哪台;另一台不会收到任何认证尝试。
+    /// Two hosts on the same network (each with its own passphrase): the client connects only to the one chosen; the other gets no authentication attempt.
     func test_lan_twoHosts_connectsOnlyToChosenOne() throws {
         try requireLAN()
         let other = HostServer()
@@ -152,8 +152,8 @@ final class NetworkIntegrationTests: XCTestCase {
         makePair()
         let secretB = PairingSecret.generate()
         let nameA = uniqueName(), nameB = uniqueName()
-        other.onSessionStarted = { XCTFail("未选中的被控端不应建立会话") }
-        other.onAuthFailed = { XCTFail("未选中的被控端不应收到认证尝试") }
+        other.onSessionStarted = { XCTFail("the unchosen host must not establish a session") }
+        other.onAuthFailed = { XCTFail("the unchosen host must not receive an authentication attempt") }
         other.start(serviceName: nameA, hostID: UUID().uuidString, keys: PairingKeys(secret: secret))
         let started = expectation(description: "chosen host session")
         host.onSessionStarted = { started.fulfill() }
@@ -166,7 +166,7 @@ final class NetworkIntegrationTests: XCTestCase {
         Thread.sleep(forTimeInterval: 0.5)
     }
 
-    // MARK: - 外网中转
+    // MARK: - WAN relay
 
     private func startRelay() throws -> UInt16 {
         let script = try XCTUnwrap(ProcessInfo.processInfo.environment["REMOTEMAC_RELAY_SCRIPT"],
@@ -183,7 +183,7 @@ final class NetworkIntegrationTests: XCTestCase {
         }
         try p.run()
         relayProcess = p
-        // 等中转真正开始监听(Python 冷启动可能 >1s)。
+        // Wait until the relay is actually listening (Python cold start can take > 1s).
         let deadline = Date().addingTimeInterval(8)
         while Date() < deadline {
             if Self.canConnect(port: port) { return port }
@@ -224,12 +224,12 @@ final class NetworkIntegrationTests: XCTestCase {
         client.send(.scroll(dx: 1, dy: 2))
         wait(for: [gotInput], timeout: 5)
 
-        // 知道远控码但口令错的第二个控制端:被中转拒绝(ZKRX),且不能顶掉现有会话。
-        host.onSessionEnded = { XCTFail("陌生人不应顶掉现有会话") }
+        // A second client that knows the remote code but has the wrong passphrase: rejected by the relay (ZKRX), and can't evict the existing session.
+        host.onSessionEnded = { XCTFail("a stranger must not evict the existing session") }
         let intruder = ClientConnection()
         let rejected = expectation(description: "intruder rejected")
         intruder.onAuthFailed = { _ in rejected.fulfill() }
-        intruder.onSessionReady = { XCTFail("口令错误不应认证成功") }
+        intruder.onSessionReady = { XCTFail("a wrong passphrase must not authenticate") }
         intruder.reconnect(to: config, keys: PairingKeys(secret: "wrong"))
         wait(for: [rejected], timeout: 5)
         intruder.stop()
@@ -241,8 +241,8 @@ final class NetworkIntegrationTests: XCTestCase {
         host.onSessionEnded = nil
     }
 
-    /// 被控端到中转的链路重建(中转顶掉它的旧连接,不发 presence=false)→ 控制端必须重新握手,
-    /// 而不是带着旧会话冻住。
+    /// The host's link to the relay is rebuilt (the relay evicts its old connection without sending presence=false) → the client must re-handshake
+    /// instead of freezing on the old session.
     func test_relay_hostReconnect_clientRehandshakes() throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["REMOTEMAC_RELAY_SCRIPT"] != nil, "set REMOTEMAC_RELAY_SCRIPT")
         let port = try startRelay()
@@ -258,7 +258,7 @@ final class NetworkIntegrationTests: XCTestCase {
 
         let second = expectation(description: "re-handshake after host link replaced")
         client.onSessionReady = { second.fulfill() }
-        host.startRelay(config, keys: keys)   // 新连接,中转顶掉旧的
+        host.startRelay(config, keys: keys)   // new connection; the relay evicts the old one
         wait(for: [second], timeout: 10)
 
         let gotInput = expectation(description: "input on new session")

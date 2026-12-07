@@ -1,16 +1,19 @@
 import AppKit
 
-/// 单 app 顶层委托:启动先弹**角色选择**(控制端 / 被控端),选后启动对应控制器。
-/// 两端合一——一次安装、一套权限、一个 bundle。底层(加密/分帧/音频/协议)本就共用。
+/// Top-level delegate of the single app: on launch it shows the **role picker** (client / host),
+/// then starts the matching controller. Both roles in one: one install, one set of permissions,
+/// one bundle. The internals (crypto/framing/audio/protocol) are shared anyway.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var roleWindow: NSWindow!
     private var host: HostController?
     private var client: ClientController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // 角色来源:env(REMOTEMAC_ROLE=host/client)> 记住的被控端角色 > 角色选择窗。
-        // 记住的被控端 = 常驻服务:开机自启、系统「退出并重新打开」后都静默回到菜单栏服务状态。
-        // 单元测试以本 app 为宿主:不启动任何角色(否则记住的被控端会在跑测试时真的开服务、挂菜单栏)。
+        // Role source: env (REMOTEMAC_ROLE=host/client) > remembered host role > role picker.
+        // A remembered host = resident service: after launch at login or the system's "quit and
+        // reopen" it silently returns to serving from the menu bar.
+        // Unit tests use this app as their host: start no role (otherwise a remembered host would
+        // actually start serving and add a menu bar item during tests).
         if AppDelegate.isRunningUnitTests { return }
         switch AppDelegate.launchRole {
         case .host:   startHost(showWindow: false)
@@ -23,7 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
 
-    /// 启动时应进入的角色(main.swift 也据此提前设好激活策略,避免被控端闪一下 Dock 图标)。
+    /// The role to enter at launch (main.swift also uses it to set the activation policy early, so the host doesn't flash a Dock icon).
     static var launchRole: AppLifecycle.Role? {
         if isRunningUnitTests { return nil }
         switch ProcessInfo.processInfo.environment["REMOTEMAC_ROLE"] {
@@ -33,7 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    // MARK: - 角色选择
+    // MARK: - Role picker
 
     private func showRolePicker() {
         if roleWindow == nil {
@@ -82,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         c.onSwitchRole = { [weak self] in self?.switchRole() }
         c.start()
     }
-    /// 被控端:记住角色、以菜单栏 app 运行(无 Dock 图标)。
+    /// Host: remember the role and run as a menu bar app (no Dock icon).
     private func startHost(showWindow: Bool) {
         roleWindow?.orderOut(nil)
         AppLifecycle.savedRole = .host
@@ -92,8 +95,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hc.start(showWindow: showWindow)
     }
 
-    /// 从当前角色返回选择窗:停掉并释放当前角色,重新展示角色选择(控制器已先 orderOut 自己的窗口)。
-    /// 离开被控端 = 不再常驻:忘掉角色、取消登录时启动(否则开机会冒出一个角色选择窗)。
+    /// Returns from the current role to the picker: stop and release the current role, then show
+    /// the role picker again (the controller has already ordered out its own window).
+    /// Leaving the host role = no longer resident: forget the role and disable launch at login
+    /// (otherwise a role picker would pop up at login).
     private func switchRole() {
         if host != nil {
             AppLifecycle.savedRole = nil
@@ -105,7 +110,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showRolePicker()
     }
 
-    // MARK: - 生命周期(按所选角色分派)
+    // MARK: - Lifecycle (dispatched by the chosen role)
 
     func applicationWillTerminate(_ notification: Notification) {
         host?.stop()
@@ -113,18 +118,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        // 被控端常驻(关窗不退,仍在后台推流);控制端非常驻(关连接窗=退);未选角色时关掉即退。
+        // The host stays resident (closing the window doesn't quit; it keeps streaming in the
+        // background); the client doesn't (closing the connect window quits); with no role chosen, closing quits.
         if let host { return !host.staysResidentOnWindowClose }
         if let client { return !client.staysResidentOnWindowClose }
         return true
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        // 被控端在菜单栏常驻:再次打开 app(Finder/启动台/Spotlight)= 唤出被控端窗口。
+        // The host lives in the menu bar: reopening the app (Finder/Launchpad/Spotlight) = show the host window.
         if let host {
             host.showWindow()
         } else if !flag, client == nil, !AppDelegate.isRunningUnitTests {
-            showRolePicker()   // 角色选择窗可能从未建过(如以被控端启动后又被系统重开)
+            showRolePicker()   // the role picker may never have been created (e.g. launched as host, then reopened by the system)
         }
         return true
     }

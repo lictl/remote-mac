@@ -21,7 +21,7 @@ final class ScrollPhaseTests: XCTestCase {
         XCTAssertEqual(RemoteControlView.cgMomentumPhase(.cancelled), 3)
     }
 
-    /// 与 CoreGraphics 的常量一致(线格式直接用 CG 语义)。
+    /// Matches the CoreGraphics constants (the wire format uses CG semantics directly).
     func test_wireValuesMatchCoreGraphics() {
         XCTAssertEqual(UInt32(RemoteControlView.cgScrollPhase(.began)), CGScrollPhase.began.rawValue)
         XCTAssertEqual(UInt32(RemoteControlView.cgScrollPhase(.changed)), CGScrollPhase.changed.rawValue)
@@ -33,7 +33,7 @@ final class ScrollPhaseTests: XCTestCase {
         XCTAssertEqual(UInt32(RemoteControlView.cgMomentumPhase(.ended)), CGMomentumScrollPhase.end.rawValue)
     }
 
-    /// 注入侧构造出的事件确实是"连续"像素滚动,行增量由系统按像素换算(不是 1 像素 = 1 行)。
+    /// Events built on the injection side really are "continuous" pixel scrolls; the line delta is derived from pixels by the system (not 1 pixel = 1 line).
     func test_continuousPixelEventShape() {
         let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 40, wheel2: 0, wheel3: 0)!
         e.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)

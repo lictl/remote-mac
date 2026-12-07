@@ -10,7 +10,7 @@ final class VideoPacerTests: XCTestCase {
         XCTAssertEqual(FrameAck.decode(FrameAck.encode(pts: -1)), -1)
         XCTAssertNil(FrameAck.decode(Data(FrameAck.magic)))
         XCTAssertNil(FrameAck.decode(FeedbackMessage.encode(fps: 60)))
-        XCTAssertNil(InputEvent.decode(FrameAck.encode(pts: 1)))   // 不与反向通道其它消息混淆
+        XCTAssertNil(InputEvent.decode(FrameAck.encode(pts: 1)))   // not confused with other reverse-channel messages
     }
 
     func test_noCongestion_whenAcksReturnQuickly() {
@@ -25,17 +25,17 @@ final class VideoPacerTests: XCTestCase {
 
     func test_skipsWhenOldestFrameWaitsBeyondBaselinePlusSlack() {
         let p = pacer()
-        p.didSend(pts: 1); clock += 0.01; p.didAck(pts: 1)          // 基线 10ms
+        p.didSend(pts: 1); clock += 0.01; p.didAck(pts: 1)          // baseline 10ms
         p.didSend(pts: 2); clock += 0.03
         XCTAssertFalse(p.shouldSkip())                                // 30ms < 10+30
         clock += 0.02
-        XCTAssertTrue(p.shouldSkip())                                 // 50ms > 40ms → 排队了
-        XCTAssertTrue(p.didAck(pts: 2))                               // 恢复 + 跳过过帧 → 补发
+        XCTAssertTrue(p.shouldSkip())                                 // 50ms > 40ms → queuing
+        XCTAssertTrue(p.didAck(pts: 2))                               // recovered + frames were skipped → resend
         XCTAssertFalse(p.shouldSkip())
         XCTAssertEqual(p.stats().skipped, 1)
     }
 
-    /// 中转丢帧:被丢的帧永远收不到回执,但后面帧的回执会把它一并出队。
+    /// Frames dropped by the relay never get an ack, but a later frame's ack dequeues them along with it.
     func test_droppedFramesClearedByLaterAck() {
         let p = pacer()
         for i in 1...5 { p.didSend(pts: Int64(i)); clock += 0.016 }
@@ -52,7 +52,7 @@ final class VideoPacerTests: XCTestCase {
         XCTAssertTrue(p.shouldSkip())
     }
 
-    /// 对端从不回执(旧版本)→ 2s 后停用节流,不能永远跳帧冻住画面;收到回执后恢复。
+    /// Peer never acks (old version) → pacing is disabled after 2s, so it can't skip frames forever and freeze the picture; it resumes once acks arrive.
     func test_disablesWhenPeerNeverAcks() {
         let p = pacer()
         p.didSend(pts: 1); clock += 0.5
@@ -60,8 +60,8 @@ final class VideoPacerTests: XCTestCase {
         clock += 2
         XCTAssertFalse(p.shouldSkip())
         p.didSend(pts: 2); clock += 0.01
-        XCTAssertFalse(p.shouldSkip())     // 已停用
-        p.didAck(pts: 2)                   // 回执出现(基线 10ms)→ 恢复
+        XCTAssertFalse(p.shouldSkip())     // disabled
+        p.didAck(pts: 2)                   // an ack appears (baseline 10ms) → resumes
         p.didSend(pts: 3); clock += 0.5
         XCTAssertTrue(p.shouldSkip())
     }
@@ -78,9 +78,9 @@ final class VideoPacerTests: XCTestCase {
 
     func test_baselineAdaptsAfterWindow() {
         let p = pacer()
-        p.didSend(pts: 1); clock += 0.005; p.didAck(pts: 1)          // 5ms(旧链路)
+        p.didSend(pts: 1); clock += 0.005; p.didAck(pts: 1)          // 5ms (old link)
         clock += 11
-        p.didSend(pts: 2); clock += 0.05; p.didAck(pts: 2)           // 窗口滚动:基线改为本窗最小
+        p.didSend(pts: 2); clock += 0.05; p.didAck(pts: 2)           // window rolls: baseline becomes this window's minimum
         clock += 11
         p.didSend(pts: 3); clock += 0.05; p.didAck(pts: 3)
         XCTAssertEqual(p.stats().minRTT!, 0.05, accuracy: 1e-9)

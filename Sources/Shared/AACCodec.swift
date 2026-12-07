@@ -1,23 +1,25 @@
 import AVFoundation
 
-/// 系统音频 **AAC-LC 编解码**(macOS 原生 AVAudioConverter,零第三方依赖)。
-/// Host 编(Float32 PCM → AAC),Client 解(AAC → Float32 PCM)。把未压缩 ~3Mbps 降到 ~128kbps,
-/// 给外网视频腾带宽。
+/// System audio **AAC-LC codec** (native macOS AVAudioConverter, no third-party dependencies).
+/// The host encodes (Float32 PCM → AAC), the client decodes (AAC → Float32 PCM). Cuts ~3Mbps
+/// uncompressed down to ~128kbps, leaving bandwidth for WAN video.
 ///
-/// 约定:AAC-LC,**1024 样本/包**;两端用**完全相同**的格式参数(采样率/声道)构造 AVAudioFormat,
-/// 故解码端无需传 magic cookie 即可解(AAC-LC 标准配置由参数完全确定)。有损:往返非 bit-exact,
-/// 但听感近透明。优先级:正确稳定 > 极致压缩。
+/// Contract: AAC-LC, **1024 samples per packet**; both ends build the AVAudioFormat from
+/// **identical** parameters (sample rate/channels), so the decoder needs no magic cookie (the
+/// AAC-LC configuration is fully determined by them). Lossy: a round trip is not bit-exact, but
+/// sounds near-transparent. Priority: correct and stable over maximum compression.
 ///
-/// 线程:编码只在 Host 捕获音频队列(串行)用;解码只在 Client 连接队列(串行)用。各自单线程,无需加锁。
+/// Threads: encoding runs only on the host's (serial) audio capture queue; decoding only on the
+/// client's (serial) connection queue. Each is single-threaded, so no locking.
 final class AACCodec {
     let sampleRate: Double
     let channels: AVAudioChannelCount
-    /// AAC 每包样本数(AAC-LC 恒为 1024)。
+    /// Samples per AAC packet (always 1024 for AAC-LC).
     static let framesPerPacket = 1024
 
     private let aacFormat: AVAudioFormat
-    private let pcmInFormat: AVAudioFormat    // 编码输入 PCM 格式(Host 侧,可交织/非交织)
-    private let pcmOutFormat: AVAudioFormat   // 解码输出 PCM 格式(Client 侧,非交织,供 AudioPlayer)
+    private let pcmInFormat: AVAudioFormat    // encoder input PCM format (host side, interleaved or not)
+    private let pcmOutFormat: AVAudioFormat   // decoder output PCM format (client side, non-interleaved, for AudioPlayer)
     private let bitRate: Int
 
     private var encoder: AVAudioConverter?
@@ -42,10 +44,11 @@ final class AACCodec {
         self.pcmOutFormat = pout
     }
 
-    // MARK: - 编码(Host)
+    // MARK: - Encode (host)
 
-    /// 编码一个 PCM buffer(格式须与构造时的 pcmInFormat 一致)。返回 0..N 个 AAC 包字节(每包 1024 样本)。
-    /// AVAudioConverter 跨调用有状态:不足 1024 的尾部样本被内部留存,下次补齐;首调有 priming 可能返回空——正常。
+    /// Encodes one PCM buffer (format must match pcmInFormat from init). Returns 0..N AAC packets (1024 samples each).
+    /// AVAudioConverter keeps state across calls: trailing samples short of 1024 are held and
+    /// completed next time; the first call may return nothing due to priming, which is normal.
     func encode(_ pcm: AVAudioPCMBuffer) -> [Data] {
         if encoder == nil {
             encoder = AVAudioConverter(from: pcmInFormat, to: aacFormat)
@@ -62,7 +65,7 @@ final class AACCodec {
             outStatus.pointee = .haveData
             return pcm
         }
-        if status == .error { if let err { NSLog("[RemoteMac][音频] AAC 编码失败: \(err)") }; return [] }
+        if status == .error { if let err { NSLog("[RemoteMac][Audio] AAC encode failed: \(err)") }; return [] }
         return extractPackets(out)
     }
 
@@ -81,9 +84,9 @@ final class AACCodec {
         return packets
     }
 
-    // MARK: - 解码(Client)
+    // MARK: - Decode (client)
 
-    /// 解码一个 AAC 包 → 非交织 Float32 PCM buffer(供 AudioPlayer)。失败/空返回 nil。
+    /// Decodes one AAC packet → non-interleaved Float32 PCM buffer (for AudioPlayer). Returns nil on failure or empty output.
     func decode(_ aac: Data) -> AVAudioPCMBuffer? {
         guard !aac.isEmpty else { return nil }
         if decoder == nil { decoder = AVAudioConverter(from: aacFormat, to: pcmOutFormat) }
@@ -94,7 +97,8 @@ final class AACCodec {
         aac.withUnsafeBytes { src in
             if let b = src.baseAddress { memcpy(comp.data, b, aac.count) }
         }
-        // packetDescriptions 须非 nil 才能让解码器正确按包解析(用 ?. 静默失败=无声),改硬守卫。
+        // packetDescriptions must be non-nil for the decoder to parse packets correctly (with ?. it
+        // failed silently = no sound), so guard hard.
         guard let descs = comp.packetDescriptions else { return nil }
         descs.pointee = AudioStreamPacketDescription(
             mStartOffset: 0, mVariableFramesInPacket: 0, mDataByteSize: UInt32(aac.count))
@@ -108,7 +112,7 @@ final class AACCodec {
             outStatus.pointee = .haveData
             return comp
         }
-        if status == .error { if let err { NSLog("[RemoteMac][音频] AAC 解码失败: \(err)") }; return nil }
+        if status == .error { if let err { NSLog("[RemoteMac][Audio] AAC decode failed: \(err)") }; return nil }
         return outPCM.frameLength > 0 ? outPCM : nil
     }
 }

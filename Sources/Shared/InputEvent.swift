@@ -1,24 +1,24 @@
 import Foundation
 
-/// 输入事件 —— Client→Host 反向通道的载荷(方向即类型,与视频帧区分)。
+/// Input event: the payload of the Client→Host reverse channel (the direction implies the type, distinguishing it from video frames).
 ///
-/// 坐标在 Client 端已归一化到 0..1(相对视频内容区,letterbox 校正后),
-/// Host 端再映射回主显示器像素注入。
+/// Coordinates are normalized to 0..1 on the Client (relative to the video content area, after letterbox correction);
+/// the Host maps them back to main-display pixels for injection.
 ///
-/// 线格式:`tag(1B) | 各分支字段`。
-/// - `mouseMove(nx,ny)`   tag=1:nx(Float64 大端) + ny(Float64 大端)
-/// - `mouseButton(button,down)` tag=2:button(1B) + down(1B,0/1)
-/// - `scroll(dx,dy,precise,phase,momentum)` tag=3:dx(Float64 大端) + dy(Float64 大端)
-///   + precise(1B:1=触控板/妙控鼠标的像素级增量,0=滚轮的"行") + phase(1B,CGScrollPhase)
-///   + momentum(1B,CGMomentumScrollPhase)。phase/momentum 让被控端把它当成真正的触控板手势
-///   (连续滚动、惯性、回弹),而不是一串滚轮"咔哒"——后者会被被控端**再加速一次**,滚得过猛。
-/// - `key(keyCode,down,modifiers)` tag=4:keyCode(2B 大端) + down(1B) + modifiers(8B 大端)
-/// - `switchSpace(left)`  tag=5:left(1B,0/1)。一次完整水平手势的离散「切桌面」意图,
-///   方向 left=左/右,Host 端映射到 Ctrl+←/→(via AppleScript)。
-/// - `missionControl(up)` tag=6:up(1B,0/1)。一次完整**垂直**手势:up=上划→调度中心(Ctrl+↑),
-///   下划→应用窗口/App Exposé(Ctrl+↓),Host 端经 System Events 代发。
+/// Wire format: `tag (1B) | per-case fields`.
+/// - `mouseMove(nx,ny)`   tag=1: nx (Float64 big-endian) + ny (Float64 big-endian)
+/// - `mouseButton(button,down)` tag=2: button (1B) + down (1B, 0/1)
+/// - `scroll(dx,dy,precise,phase,momentum)` tag=3: dx (Float64 big-endian) + dy (Float64 big-endian)
+///   + precise (1B: 1 = pixel-level deltas from a trackpad/Magic Mouse, 0 = wheel "lines") + phase (1B, CGScrollPhase)
+///   + momentum (1B, CGMomentumScrollPhase). phase/momentum let the host treat it as a real trackpad gesture
+///   (continuous scrolling, inertia, bounce) instead of a series of wheel "clicks", which the host would **accelerate again** and overscroll.
+/// - `key(keyCode,down,modifiers)` tag=4: keyCode (2B big-endian) + down (1B) + modifiers (8B big-endian)
+/// - `switchSpace(left)`  tag=5: left (1B, 0/1). The discrete "switch Spaces" intent of one complete horizontal gesture;
+///   left = left/right direction, mapped on the Host to Ctrl+←/→ (via AppleScript).
+/// - `missionControl(up)` tag=6: up (1B, 0/1). One complete **vertical** gesture: up = swipe up → Mission Control (Ctrl+↑),
+///   swipe down → application windows/App Exposé (Ctrl+↓); the Host sends it via System Events.
 ///
-/// Float64 经 `bitPattern` 转 UInt64 再大端写,跨机字节序确定。
+/// Float64 goes through `bitPattern` to UInt64 and is written big-endian, so byte order is deterministic across machines.
 enum InputEvent: Equatable {
     case mouseMove(nx: Double, ny: Double)
     case mouseButton(button: UInt8, down: Bool)
@@ -73,7 +73,7 @@ enum InputEvent: Equatable {
 
     // MARK: - Decode
 
-    /// 坏 tag / 截断(任何字段读不全)/ 尾部残留,一律返回 nil(绝不越界读)。
+    /// A bad tag, truncation (any field incomplete), or trailing bytes all return nil (never reads out of bounds).
     static func decode(_ data: Data) -> InputEvent? {
         var reader = ByteReader(data)
         guard let tagRaw = reader.readUInt8(), let tag = Tag(rawValue: tagRaw) else { return nil }
@@ -105,13 +105,13 @@ enum InputEvent: Equatable {
             event = .missionControl(up: upRaw != 0)
         }
 
-        // 必须恰好消耗完(防止多塞字节当成有效帧)。
+        // Must consume exactly all bytes (so extra stuffed bytes are not accepted as a valid frame).
         guard reader.isAtEnd else { return nil }
         return event
     }
 }
 
-// MARK: - 大端写入辅助
+// MARK: - Big-endian write helpers
 
 private extension Data {
     mutating func appendBigEndian(_ value: UInt16) {
@@ -124,9 +124,9 @@ private extension Data {
     }
 }
 
-// MARK: - 边界安全的字节读取器(大端)
+// MARK: - Bounds-safe byte reader (big-endian)
 
-/// 顺序游标读取器。所有读取在越界时返回 nil,从不触发越界访问。
+/// Sequential cursor reader. Every read returns nil when out of bounds and never accesses out of range.
 private struct ByteReader {
     private let data: Data
     private var offset: Int

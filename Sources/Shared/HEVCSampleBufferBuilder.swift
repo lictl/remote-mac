@@ -1,16 +1,17 @@
 import CoreMedia
 import Foundation
 
-/// `VideoFramePacket → CMSampleBuffer` 重建(客户端解码侧也复用)。
+/// Rebuilds `VideoFramePacket → CMSampleBuffer` (also reused on the client decode side).
 ///
-/// 关键帧用携带的 VPS/SPS/PPS 经 `CMVideoFormatDescriptionCreateFromHEVCParameterSets`
-/// (NALUnitHeaderLength=4)建 format description 并缓存;非关键帧复用上次缓存的 format description。
-/// NAL 数据为 AVCC 4 字节长度前缀,可直接交给 AVSampleBufferDisplayLayer 硬解。
+/// Keyframes build and cache a format description from their VPS/SPS/PPS via
+/// `CMVideoFormatDescriptionCreateFromHEVCParameterSets` (NALUnitHeaderLength=4); other frames
+/// reuse the cached one. NAL data uses AVCC 4-byte length prefixes, so it can go straight to
+/// AVSampleBufferDisplayLayer for hardware decoding.
 final class HEVCSampleBufferBuilder {
     private var formatDescription: CMFormatDescription?
 
     func build(from packet: VideoFramePacket) -> CMSampleBuffer? {
-        // 1) 关键帧:用参数集(重)建 format description 并缓存。
+        // 1) Keyframe: (re)build the format description from the parameter sets and cache it.
         if !packet.parameterSets.isEmpty {
             if let fmt = makeFormatDescription(from: packet.parameterSets) {
                 formatDescription = fmt
@@ -18,29 +19,31 @@ final class HEVCSampleBufferBuilder {
         }
         guard let fmt = formatDescription else { return nil }
 
-        // 2) 把 NAL 数据拷入一块 CoreMedia 自有的内存块。
-        //    关键:绝不用 kCFAllocatorNull 直接别名 `packet.nalData` 的缓冲——那块内存随
-        //    Data 释放即失效,会造成 use-after-free。这里先分配空块(memoryBlock: nil +
-        //    kCFAllocatorDefault),再 ReplaceDataBytes 把字节"拷进去",使数据生命周期
-        //    随 CMBlockBuffer(进而随返回的 CMSampleBuffer)而非局部 Data。
+        // 2) Copy the NAL data into a memory block owned by CoreMedia.
+        //    Important: never alias `packet.nalData`'s buffer with kCFAllocatorNull. That memory
+        //    dies with the Data and would cause a use-after-free. Allocate an empty block first
+        //    (memoryBlock: nil + kCFAllocatorDefault), then copy the bytes in with
+        //    ReplaceDataBytes, so the data lives as long as the CMBlockBuffer (and thus the
+        //    returned CMSampleBuffer), not the local Data.
         let length = packet.nalData.count
         var block: CMBlockBuffer?
         let createStatus = CMBlockBufferCreateWithMemoryBlock(
             allocator: kCFAllocatorDefault,
-            memoryBlock: nil,                 // 让 CoreMedia 自己分配,持有所有权
+            memoryBlock: nil,                 // let CoreMedia allocate and own it
             blockLength: length,
             blockAllocator: kCFAllocatorDefault,
             customBlockSource: nil,
             offsetToData: 0,
             dataLength: length,
-            flags: kCMBlockBufferAssureMemoryNowFlag, // 立刻实际分配底层内存,便于随后拷入
+            flags: kCMBlockBufferAssureMemoryNowFlag, // allocate the backing memory now so we can copy in
             blockBufferOut: &block)
         guard createStatus == kCMBlockBufferNoErr, let block else { return nil }
 
-        // 把字节拷入(从 Data 的临时指针拷到 CMBlockBuffer 自有内存;之后 Data 释放无影响)。
+        // Copy the bytes from Data's temporary pointer into the CMBlockBuffer's own memory;
+        // releasing the Data afterwards has no effect.
         let copyStatus = packet.nalData.withUnsafeBytes { raw -> OSStatus in
             guard let base = raw.baseAddress else {
-                // length == 0 的极端情况:无字节需拷贝,视为成功。
+                // Edge case length == 0: nothing to copy, treat as success.
                 return length == 0 ? kCMBlockBufferNoErr : kCMBlockBufferBlockAllocationFailedErr
             }
             return CMBlockBufferReplaceDataBytes(
@@ -48,7 +51,7 @@ final class HEVCSampleBufferBuilder {
         }
         guard copyStatus == kCMBlockBufferNoErr else { return nil }
 
-        // 3) 组装 CMSampleBuffer,带 PTS。
+        // 3) Assemble the CMSampleBuffer with its PTS.
         var sample: CMSampleBuffer?
         let pts = CMTime(value: packet.pts, timescale: 1_000_000)
         var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: pts, decodeTimeStamp: .invalid)
@@ -58,15 +61,16 @@ final class HEVCSampleBufferBuilder {
             makeDataReadyCallback: nil, refcon: nil, formatDescription: fmt, sampleCount: 1,
             sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 1,
             sampleSizeArray: &sizeArr, sampleBufferOut: &sample)
-        // 显示时机由 PreviewView 决定:默认打 DisplayImmediately(低延迟),
-        // REMOTEMAC_SMOOTH=1 时按 PTS 走抖动缓冲。这里只带真实 PTS。
+        // PreviewView decides when to display: DisplayImmediately by default (low latency),
+        // or a PTS-driven jitter buffer with REMOTEMAC_SMOOTH=1. Here we only carry the real PTS.
         guard sampleStatus == noErr, let sample else { return nil }
         return sample
     }
 
     private func makeFormatDescription(from parameterSets: [Data]) -> CMFormatDescription? {
-        // 把每个参数集的字节起始指针收集成 C 数组。withUnsafeBytes 的指针只在闭包内有效,
-        // 因此整个 Create 调用必须在嵌套闭包内完成,避免悬垂指针。
+        // Collect each parameter set's start pointer into a C array. withUnsafeBytes pointers
+        // are only valid inside the closure, so the whole Create call must run inside the
+        // nested closures to avoid dangling pointers.
         return withParameterSetPointers(parameterSets) { pointers, sizes in
             var fmt: CMFormatDescription?
             let status = CMVideoFormatDescriptionCreateFromHEVCParameterSets(
@@ -81,7 +85,7 @@ final class HEVCSampleBufferBuilder {
         }
     }
 
-    /// 安全地把 `[Data]` 暴露为 `(指针数组, 大小数组)`,所有指针在 body 执行期间均有效。
+    /// Safely exposes `[Data]` as `(pointer array, size array)`; every pointer stays valid while `body` runs.
     private func withParameterSetPointers(
         _ sets: [Data],
         _ body: (_ pointers: [UnsafePointer<UInt8>], _ sizes: [Int]) -> CMFormatDescription?
