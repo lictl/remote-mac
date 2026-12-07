@@ -1,152 +1,199 @@
 import XCTest
 @testable import ZhiKong
 
+/// 协议 v2:认证握手 + 会话密钥 + 计数器 nonce。
 final class SecureChannelTests: XCTestCase {
-    private let secret = "correct horse battery staple"
+    private let secret = "ABCDE-FGHJK-MNPQR-STUVW"
 
-    private func hostClient() -> (host: SecureChannel, client: SecureChannel) {
-        (SecureChannel(secret: secret, sending: .hostToClient),
-         SecureChannel(secret: secret, sending: .clientToHost))
+    /// 跑一遍完整握手,返回 (host 会话, client 会话)。
+    private func establish(hostSecret: String? = nil, clientSecret: String? = nil) -> (SecureSession, SecureSession)? {
+        let ck = PairingKeys(secret: clientSecret ?? secret)
+        let hk = PairingKeys(secret: hostSecret ?? secret)
+        let client = ClientHandshake(keys: ck)
+        guard let host = HostHandshake(keys: hk, hello: client.helloMessage) else { return nil }
+        guard case .established(let confirm, let clientSession) = client.handleChallenge(host.challengeMessage),
+              let hostSession = host.verifyConfirm(confirm) else { return nil }
+        return (hostSession, clientSession)
     }
 
-    // MARK: - 往返(两个方向)
+    // MARK: - 握手
 
-    func test_roundTrip_hostToClient() {
-        let (host, client) = hostClient()
-        let plain = Data("被控机 → 控制端 的一帧视频载荷".utf8)
-        let sealed = host.seal(plain)
-        XCTAssertNotNil(sealed)
-        XCTAssertEqual(client.open(sealed!), plain)
+    func test_handshake_succeeds_withSameSecret() {
+        XCTAssertNotNil(establish())
     }
 
-    func test_roundTrip_clientToHost() {
-        let (host, client) = hostClient()
-        let plain = Data([1, 2, 3, 4, 5, 6, 7, 8])  // 模拟一条输入事件
-        let sealed = client.seal(plain)
-        XCTAssertNotNil(sealed)
-        XCTAssertEqual(host.open(sealed!), plain)
+    func test_handshake_secretIsCanonicalized() {
+        // 大小写/空白/连字符不影响(用户手抄口令)
+        XCTAssertNotNil(establish(hostSecret: secret, clientSecret: " abcdefghjk mnpqr-stuvw "))
     }
 
-    func test_roundTrip_emptyPayload() {
-        let (host, client) = hostClient()
-        let sealed = host.seal(Data())
-        XCTAssertNotNil(sealed)
-        XCTAssertEqual(client.open(sealed!), Data())
+    /// 口令不符 → Client 验不过 Host 的 MAC,报 wrongSecret,且**不会**发出 CONFIRM(不给冒充 Host 者任何材料)。
+    func test_handshake_wrongSecret_detectedByClient() {
+        let client = ClientHandshake(keys: PairingKeys(secret: "另一个口令"))
+        let host = HostHandshake(keys: PairingKeys(secret: secret), hello: client.helloMessage)!
+        guard case .wrongSecret = client.handleChallenge(host.challengeMessage) else {
+            return XCTFail("应判定为口令不符")
+        }
     }
 
-    // MARK: - 安全性质
-
-    /// 口令不一致 → 解不开(模拟两端配错口令)。
-    func test_wrongSecret_failsToOpen() {
-        let host = SecureChannel(secret: secret, sending: .hostToClient)
-        let client = SecureChannel(secret: "另一个口令", sending: .clientToHost)
-        let sealed = host.seal(Data("机密".utf8))!
-        XCTAssertNil(client.open(sealed))
+    /// 不知道口令的 Client 伪造 CONFIRM → Host 拒绝(不会成为活动会话)。
+    func test_handshake_forgedConfirm_rejectedByHost() {
+        let hk = PairingKeys(secret: secret)
+        let attacker = ClientHandshake(keys: PairingKeys(secret: "guess"))
+        let host = HostHandshake(keys: hk, hello: attacker.helloMessage)!
+        var forged = Data([WireType.confirm.rawValue])
+        forged.append(Data(repeating: 0xAB, count: Handshake.macLength))
+        XCTAssertNil(host.verifyConfirm(forged))
+        // 用错口令算出的"真"CONFIRM 也不行(attacker 自己会判 wrongSecret,这里直接构造另一轮)
+        let otherHost = HostHandshake(keys: PairingKeys(secret: "guess"), hello: attacker.helloMessage)!
+        guard case .established(let confirm, _) = attacker.handleChallenge(otherHost.challengeMessage) else {
+            return XCTFail()
+        }
+        XCTAssertNil(host.verifyConfirm(confirm))
     }
 
-    /// 篡改密文任一字节 → 完整性校验失败,解不开(AEAD tag 生效)。
-    func test_tamperedCiphertext_failsToOpen() {
-        let (host, client) = hostClient()
+    /// 录下的旧 CONFIRM 不能用于新一轮握手(Host 每轮新 nonceH)。
+    func test_handshake_replayedConfirm_rejected() {
+        let keys = PairingKeys(secret: secret)
+        let client = ClientHandshake(keys: keys)
+        let round1 = HostHandshake(keys: keys, hello: client.helloMessage)!
+        guard case .established(let confirm1, _) = client.handleChallenge(round1.challengeMessage) else { return XCTFail() }
+        let round2 = HostHandshake(keys: keys, hello: client.helloMessage)!   // 攻击者重放同一个 HELLO
+        XCTAssertNil(round2.verifyConfirm(confirm1))
+    }
+
+    /// Client 重试换了 nonce 后,迟到的旧 CHALLENGE 只是"过期",不能被当成口令错误(否则正确口令也会被拒)。
+    func test_handshake_staleChallenge_isNotWrongSecret() {
+        let keys = PairingKeys(secret: secret)
+        let attempt1 = ClientHandshake(keys: keys)
+        let attempt2 = ClientHandshake(keys: keys)   // 3s 未回应 → 重试
+        let reply1 = HostHandshake(keys: keys, hello: attempt1.helloMessage)!
+        guard case .stale = attempt2.handleChallenge(reply1.challengeMessage) else { return XCTFail("应判为过期") }
+        let reply2 = HostHandshake(keys: keys, hello: attempt2.helloMessage)!
+        guard case .established(let confirm, _) = attempt2.handleChallenge(reply2.challengeMessage) else { return XCTFail() }
+        XCTAssertNotNil(reply2.verifyConfirm(confirm))
+    }
+
+    func test_handshake_malformedMessages() {
+        let keys = PairingKeys(secret: secret)
+        XCTAssertNil(HostHandshake(keys: keys, hello: Data()))
+        XCTAssertNil(HostHandshake(keys: keys, hello: Data([WireType.hello.rawValue, 1] + [UInt8](repeating: 0, count: 32))))  // 旧版本号
+        XCTAssertNil(HostHandshake(keys: keys, hello: Data([WireType.hello.rawValue, Handshake.version, 0])))                  // 截断
+        let client = ClientHandshake(keys: keys)
+        guard case .malformed = client.handleChallenge(Data([WireType.challenge.rawValue, 1, 2])) else { return XCTFail() }
+        let host = HostHandshake(keys: keys, hello: client.helloMessage)!
+        XCTAssertNil(host.verifyConfirm(Data([WireType.confirm.rawValue])))
+    }
+
+    // MARK: - 会话数据
+
+    func test_session_roundTrip_bothDirections() {
+        let (host, client) = establish()!
+        let video = Data("被控机 → 控制端 的一帧视频载荷".utf8)
+        XCTAssertEqual(client.open(host.seal(video)!), video)
+        let input = InputEvent.key(keyCode: 55, down: true, modifiers: 0).encode()
+        XCTAssertEqual(host.open(client.seal(input)!), input)
+        XCTAssertEqual(client.open(host.seal(Data())!), Data())   // 空载荷合法
+    }
+
+    func test_session_overheadAndType() {
+        let (host, _) = establish()!
+        let sealed = host.seal(Data([1, 2, 3]))!
+        XCTAssertEqual(sealed.count, 3 + SecureSession.overhead)
+        XCTAssertEqual(Handshake.type(of: sealed), .data)
+    }
+
+    /// 同会话内重放/回退的帧被拒(计数器必须递增)。
+    func test_session_replayRejected() {
+        let (host, client) = establish()!
+        let f0 = host.seal(Data("a".utf8))!
+        let f1 = host.seal(Data("b".utf8))!
+        XCTAssertNotNil(client.open(f0))
+        XCTAssertNotNil(client.open(f1))
+        XCTAssertNil(client.open(f0))   // 回放旧帧
+        XCTAssertNil(client.open(f1))   // 重复帧
+    }
+
+    /// 中转丢帧 = 计数器跳号:允许。
+    func test_session_gapsAllowed() {
+        let (host, client) = establish()!
+        _ = host.seal(Data("dropped-1".utf8))
+        _ = host.seal(Data("dropped-2".utf8))
+        let f2 = host.seal(Data("c".utf8))!
+        XCTAssertEqual(client.open(f2), Data("c".utf8))
+    }
+
+    /// 上一次会话录下的帧在新会话里开不了(每次会话密钥不同)。
+    func test_session_crossSessionReplayRejected() {
+        let (oldHost, _) = establish()!
+        let recorded = oldHost.seal(Data("旧会话的帧".utf8))!
+        let (_, newClient) = establish()!
+        XCTAssertNil(newClient.open(recorded))
+    }
+
+    /// 反射:Host 发的帧回灌给 Host 自己 → 方向分钥,开不了。
+    func test_session_reflectionRejected() {
+        let (host, client) = establish()!
+        XCTAssertNil(host.open(host.seal(Data("视频帧".utf8))!))
+        XCTAssertNil(client.open(client.seal(Data("输入".utf8))!))
+    }
+
+    func test_session_tamperedOrTruncated_rejected() {
+        let (host, client) = establish()!
         var sealed = host.seal(Data("机密内容".utf8))!
-        let mid = sealed.index(sealed.startIndex, offsetBy: sealed.count / 2)
-        sealed[mid] ^= 0xFF
+        sealed[sealed.count / 2] ^= 0xFF
         XCTAssertNil(client.open(sealed))
-    }
-
-    /// 方向反射:Host 封的帧用 Host 自己开(方向相同 → AAD 不符)→ 失败。防中转回灌。
-    func test_reflection_sameDirection_failsToOpen() {
-        let host = SecureChannel(secret: secret, sending: .hostToClient)
-        let sealed = host.seal(Data("视频帧".utf8))!
-        XCTAssertNil(host.open(sealed))  // openAAD=C2H,但帧用 sealAAD=H2C 封 → 不符
-    }
-
-    /// 截断/过短密文不崩,返回 nil。
-    func test_truncatedCiphertext_returnsNilNoCrash() {
-        let (_, client) = hostClient()
+        var counterBumped = host.seal(Data("x".utf8))!
+        counterBumped[8] ^= 0x01            // 改计数器(在 AAD 里)→ 认证失败
+        XCTAssertNil(client.open(counterBumped))
+        XCTAssertNil(client.open(Data([WireType.data.rawValue, 0, 0])))
         XCTAssertNil(client.open(Data()))
-        XCTAssertNil(client.open(Data([0x00])))
-        XCTAssertNil(client.open(Data(repeating: 0xAB, count: 10)))  // 不足 nonce+tag 开销
     }
 
-    /// 每帧随机 nonce:同明文两次封出的密文不同(否则等于固定 nonce,有复用风险)。
-    func test_randomNonce_differentCiphertextsForSamePlaintext() {
-        let host = SecureChannel(secret: secret, sending: .hostToClient)
-        let plain = Data("同一帧".utf8)
-        let a = host.seal(plain)!
-        let b = host.seal(plain)!
-        XCTAssertNotEqual(a, b, "随机 nonce 应使两次密文不同")
-        // 但都能被正确开箱
-        let client = SecureChannel(secret: secret, sending: .clientToHost)
-        XCTAssertEqual(client.open(a), plain)
-        XCTAssertEqual(client.open(b), plain)
+    /// 多线程并发发送:计数器顺序 == 交付顺序,接收端一帧不丢(seal 持锁期间入队)。
+    func test_session_concurrentSendsStayOrdered() {
+        let (host, client) = establish()!
+        let lock = NSLock()
+        var wire: [Data] = []
+        DispatchQueue.concurrentPerform(iterations: 400) { i in
+            host.seal(Data("\(i)".utf8)) { frame in lock.lock(); wire.append(frame); lock.unlock() }
+        }
+        XCTAssertEqual(wire.count, 400)
+        XCTAssertEqual(wire.compactMap { client.open($0) }.count, 400)
     }
 
-    /// 开销合理(nonce 12 + tag 16 = 28 字节固定开销)。
-    func test_overhead_is28Bytes() {
-        let host = SecureChannel(secret: secret, sending: .hostToClient)
-        let plain = Data(repeating: 0x42, count: 1000)
-        let sealed = host.seal(plain)!
-        XCTAssertEqual(sealed.count, plain.count + 28)
-    }
+    // MARK: - 与分帧器联调
 
-    // MARK: - 线格式往返(两端实际走的完整变换:encode→seal→frame→deframe→open→decode)
-
-    /// 视频帧:Host 侧 seal+frame → 解帧 → Client open → decode,应还原原帧。
-    func test_wireRoundTrip_videoPacket() {
-        let (host, client) = hostClient()
-        let packet = VideoFramePacket(pts: 123_456, isKeyframe: true,
-                                      parameterSets: [Data([0xAA, 0xBB]), Data([0xCC])],
-                                      nalData: Data(repeating: 0x9E, count: 512))
-        // Host 发送侧
-        let body = host.seal(packet.encode())!
-        let onWire = StreamFramer.frame(body)
-        // Client 接收侧
+    func test_wireRoundTrip_throughStreamFramer() {
+        let (host, client) = establish()!
+        let packet = VideoFramePacket(pts: 42, isKeyframe: true, parameterSets: [Data([1, 2])], nalData: Data([9, 9, 9]))
+        var stream = Data()
+        stream.append(StreamFramer.frame(host.seal(packet.encode())!))
+        stream.append(StreamFramer.frame(host.seal(Data("second".utf8))!))
         var framer = StreamFramer()
-        let frames = framer.append(onWire)
-        XCTAssertEqual(frames.count, 1)
-        let plain = client.open(frames[0])
-        XCTAssertNotNil(plain)
-        let decoded = VideoFramePacket.decode(plain!)
-        XCTAssertEqual(decoded, packet)
-    }
-
-    /// 输入事件:Client 侧 seal+frame → 解帧 → Host open → decode,应还原原事件。
-    func test_wireRoundTrip_inputEvent() {
-        let (host, client) = hostClient()
-        let event = InputEvent.mouseMove(nx: 0.321, ny: 0.654)
-        let body = client.seal(event.encode())!
-        let onWire = StreamFramer.frame(body)
-        var framer = StreamFramer()
-        let frames = framer.append(onWire)
-        XCTAssertEqual(frames.count, 1)
-        let plain = host.open(frames[0])
-        XCTAssertNotNil(plain)
-        XCTAssertEqual(InputEvent.decode(plain!), event)
-    }
-
-    /// 多帧在一个 TCP 块里粘连:解帧 + 逐帧开箱都应正确分离还原。
-    func test_wireRoundTrip_multipleFramesCoalesced() {
-        let (host, client) = hostClient()
-        let p1 = VideoFramePacket(pts: 1, isKeyframe: false, parameterSets: [], nalData: Data([0x01, 0x02]))
-        let p2 = VideoFramePacket(pts: 2, isKeyframe: false, parameterSets: [], nalData: Data([0x03, 0x04, 0x05]))
-        var wire = Data()
-        wire.append(StreamFramer.frame(host.seal(p1.encode())!))
-        wire.append(StreamFramer.frame(host.seal(p2.encode())!))
-        var framer = StreamFramer()
-        let frames = framer.append(wire)
+        let frames = framer.append(stream)
         XCTAssertEqual(frames.count, 2)
-        XCTAssertEqual(VideoFramePacket.decode(client.open(frames[0])!), p1)
-        XCTAssertEqual(VideoFramePacket.decode(client.open(frames[1])!), p2)
+        XCTAssertEqual(VideoFramePacket.decode(client.open(frames[0])!), packet)
+        XCTAssertEqual(client.open(frames[1]), Data("second".utf8))
     }
 
-    /// 房间码兜底口令:secret 缺省时 effectiveSecret == room,两端仍一致可通。
-    func test_fallbackSecret_roomDerivedKeyStillInterops() {
-        let cfg = RelayConfig(host: "1.2.3.4", port: 7777, room: "room123", secret: nil)
-        XCTAssertTrue(cfg.usesFallbackSecret)
-        XCTAssertEqual(cfg.effectiveSecret, "room123")
-        let host = SecureChannel(secret: cfg.effectiveSecret, sending: .hostToClient)
-        let client = SecureChannel(secret: cfg.effectiveSecret, sending: .clientToHost)
-        let plain = Data("兜底也能通".utf8)
-        XCTAssertEqual(client.open(host.seal(plain)!), plain)
+    // MARK: - 中转房间令牌
+
+    func test_relayToken_deterministicAndBound() {
+        let a = PairingKeys(secret: secret)
+        XCTAssertEqual(a.relayToken(room: "ABC234"), PairingKeys(secret: secret.lowercased()).relayToken(room: "ABC234"))
+        XCTAssertNotEqual(a.relayToken(room: "ABC234"), a.relayToken(room: "ABC235"))
+        XCTAssertNotEqual(a.relayToken(room: "ABC234"), PairingKeys(secret: "other").relayToken(room: "ABC234"))
+        let token = a.relayToken(room: "ABC234")
+        XCTAssertEqual(token.count, 32)
+        XCTAssertTrue(token.allSatisfy { "0123456789abcdef".contains($0) })   // zkrelay.py TOKEN_RE
+    }
+
+    func test_relayHandshakeLine_format() {
+        let line = RelayConfig(host: "h", port: 1, room: "ABC234").handshake(role: "HOST", keys: PairingKeys(secret: secret))
+        let parts = String(decoding: line, as: UTF8.self).split(separator: " ")
+        XCTAssertEqual(parts.count, 4)
+        XCTAssertEqual(parts[0], "ZKRELAY")
+        XCTAssertTrue(String(decoding: line, as: UTF8.self).hasSuffix("\n"))
     }
 }

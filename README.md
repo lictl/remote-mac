@@ -26,10 +26,11 @@ VideoToolbox (HEVC), and Network.framework — no third-party SDKs.
   Mac App Store review** — it is intended for self-build or Developer-ID / notarized
   distribution only.
 - **Remote control is powerful.** Only run the Host on machines you own and control. Treat the
-  room code and shared secret like credentials.
-- **Security is only as strong as your shared secret** — see [Security model](#security-model).
-  There is no PAKE and no per-connection "allow this person?" prompt yet (the Host gates service
-  behind an *"允许远程控制"* toggle). These are on the roadmap.
+  room code and pairing secret like credentials.
+- **Security rests on the pairing secret** — see [Security model](#security-model). The in-app
+  generated secret is strong (~99 bits); a custom `ZHIKONG_SECRET` is only as strong as you make it.
+  There is no per-connection "allow this person?" prompt yet (the Host gates service behind an
+  *"允许远程控制"* toggle).
 
 ---
 
@@ -37,12 +38,15 @@ VideoToolbox (HEVC), and Network.framework — no third-party SDKs.
 
 - **Native HEVC pipeline** — ScreenCaptureKit capture → VideoToolbox hardware HEVC encode →
   `AVSampleBufferDisplayLayer` decode/display with a rate-based jitter buffer.
-- **LAN with zero config** — Bonjour auto-discovery, no server needed. Optionally encrypted:
-  set the same `ZHIKONG_SECRET` on both Macs and LAN sessions use the same E2E channel as WAN.
+- **LAN with no server** — Bonjour auto-discovery. Paste the Host's pairing secret into the
+  Controller once; it is remembered in the Keychain.
 - **Internet via your own relay** — a tiny Python relay (`server/`) you host; the app ships
   with **no built-in relay address** (you point it at yours).
-- **End-to-end encryption** — ChaCha20-Poly1305 (CryptoKit), HKDF-derived key, per-frame
-  random nonce, direction-bound AAD. The relay only ever sees ciphertext and the room code.
+- **Always-on, authenticated end-to-end encryption** — a mutual challenge-response handshake per
+  connection, per-session per-direction ChaCha20-Poly1305 keys, counter nonces (anti-replay).
+  The same protocol on LAN and over the relay; the relay only ever sees ciphertext.
+- **In-app pairing** — the Host generates a strong pairing secret on first run (Keychain);
+  regenerate it to revoke every paired Controller.
 - **Refreshable 6-char room code** — random, unambiguous alphabet (no `0/O/1/I/L`); regenerate
   on demand so the old code dies immediately.
 - **Peer presence** — the relay reports whether the other end is online, so you get
@@ -55,7 +59,10 @@ VideoToolbox (HEVC), and Network.framework — no third-party SDKs.
   join, loss); the Host forces one for new viewers; capture auto-restarts with backoff if
   ScreenCaptureKit dies (display deep-sleep, logout), so the resident Host heals itself.
 - **Input passthrough** — mouse, keyboard, scroll, and Mission Control / Spaces gestures.
-- **~77 unit tests** covering crypto, framing, codecs, layout, and config parsing.
+  Held keys and mouse buttons are released when a session ends or the Controller window loses
+  focus, so nothing stays stuck on the Host.
+- **~96 unit tests** covering the handshake/crypto, framing, codecs, layout, and config parsing,
+  plus opt-in socket-level integration tests (see [Tests](#tests)).
 
 ## Screenshots
 
@@ -90,7 +97,8 @@ VideoToolbox (HEVC), and Network.framework — no third-party SDKs.
 ```
 
 All streams share one length-prefixed connection and are demuxed by a 4-byte magic:
-`ZKV1` video · `ZKA1` audio · `ZKC1` clipboard · `ZKFB` fps feedback · `ZKRL` relay presence.
+`ZKV1` video · `ZKA1` audio · `ZKC1` clipboard · `ZKFB` fps feedback · `ZKKR` keyframe request,
+all inside encrypted v2 `DATA` frames; the relay's own plaintext frames are `ZKRL` presence and `ZKRX` reject.
 
 ## Requirements
 
@@ -124,8 +132,12 @@ ZHIKONG_ROLE=client open -n build/Build/Products/Debug/ZhiKong.app   # run as Co
 
 ## LAN vs. internet (relay)
 
-- **LAN:** nothing to configure. Both Macs on the same network discover each other via Bonjour.
+- **Pairing (both modes):** the Host window shows a **配对口令** (pairing secret). On first
+  connect, paste it into the Controller's connect window; after a successful connection it is
+  saved in the Controller's Keychain. Click **重新生成** on the Host to revoke all Controllers.
+- **LAN:** no server. Both Macs on the same network discover each other via Bonjour.
 - **Internet:** run the relay on a server both machines can reach, then point the app at it.
+  The relay must be the current `server/zkrelay.py` (protocol v2); older relays reject v2 apps.
 
 ```sh
 # on your server
@@ -137,8 +149,11 @@ Then on **both** Macs, either set env vars or create `~/.zhikong/relay.conf`
 (see [`server/relay.conf.example`](server/relay.conf.example)):
 
 ```
-your-relay-host:7777  a-long-random-shared-secret
+your-relay-host:7777
 ```
+
+An optional second field sets a fixed pairing secret instead of the in-app one (for unattended
+setups); it must be identical on both Macs and long and random.
 
 ## Configuration (environment variables)
 
@@ -147,7 +162,7 @@ your-relay-host:7777  a-long-random-shared-secret
 | `ZHIKONG_ROLE` | `host` or `client` — skip the role picker |
 | `ZHIKONG_LAN` | `1` — force LAN (Bonjour), ignore any relay config |
 | `ZHIKONG_RELAY` | `host:port` — relay address (unset ⇒ LAN) |
-| `ZHIKONG_SECRET` | end-to-end shared secret (**never sent to the relay**); when set, LAN sessions are encrypted too |
+| `ZHIKONG_SECRET` | fixed pairing secret, overriding the in-app (Keychain) one; **never sent to the relay**. Compared case-insensitively, ignoring spaces and `-` |
 | `ZHIKONG_ROOM` | fixed room code (testing; default is dynamic) |
 | `ZHIKONG_ADAPTIVE` | `1` — enable adaptive bitrate |
 | `ZHIKONG_WAN_BITRATE` / `..._MAXDIM` / `..._KEYFRAME` / `..._BITRATE_MAX` | encoder tuning for WAN |
@@ -157,23 +172,38 @@ Precedence: env vars > `~/.zhikong/relay.conf` > LAN default.
 
 ## Security model
 
-- Traffic is encrypted end-to-end with **ChaCha20-Poly1305**; the key is derived via
-  **HKDF-SHA256** from a shared secret, with direction-bound AAD to prevent reflection.
-- The relay is **untrusted by design**: it forwards opaque ciphertext and only sees the cleartext
-  length prefix and the room code. It cannot read or modify your session content.
-- **Set a strong `ZHIKONG_SECRET`.** If you don't, the key falls back to one derived from the
-  short 6-character room code — anyone who can observe the pairing handshake can then derive the
-  key. The app logs a warning in this fallback mode. This is *not* real E2E security; it exists
-  only as a zero-config convenience.
-- **LAN mode is plaintext and unauthenticated by default** (zero-config convenience for a fully
-  trusted home network — any device on the LAN could connect and inject input while the Host is
-  serving). Set the same `ZHIKONG_SECRET` on both Macs to encrypt + authenticate LAN sessions
-  with the same ChaCha20-Poly1305 channel used over the relay.
-- **Not yet implemented:** PAKE (so a short code is safe even against the relay operator), a
-  per-connection confirmation prompt on the Host, and **anti-replay** (frames carry no sequence
-  number, so an active attacker who controls the relay could record and replay old encrypted
-  frames — most sensitive on the input channel). Until then, the Host's *"允许远程控制"* toggle is
-  the gate — keep it off when you're not expecting a connection, and run your own relay.
+Protocol v2 (see `Sources/Shared/SecureChannel.swift`):
+
+- **Pairing secret.** The Host generates `XXXXX-XXXXX-XXXXX-XXXXX` (20 chars from a 31-letter
+  alphabet, ~99 bits) and keeps it in the Keychain; the Controller stores it after the first
+  successful connection. `ZHIKONG_SECRET` / `relay.conf` field 2 override it. Encryption can no
+  longer be turned off, and the old "key derived from the room code" fallback is gone.
+- **Authenticated handshake per connection.** Client → `HELLO(nonceC)`, Host →
+  `CHALLENGE(nonceH, HMAC("H"…))`, Client → `CONFIRM(HMAC("C"…))`. The Client checks the Host's
+  MAC before it reveals its own. Until `CONFIRM` checks out, a connection cannot inject input
+  and cannot replace the current session. A Host that sees a wrong secret drops the connection.
+- **Session keys.** HKDF from the secret and both nonces, one key per direction, so every
+  session has fresh keys. Data frames use ChaCha20-Poly1305 with a strictly increasing 64-bit
+  counter as the nonce. Replayed or reordered frames are rejected within a session, and frames
+  recorded in an older session cannot be opened. Gaps (the relay dropping video frames) are allowed.
+- **Relay admission.** The relay handshake carries a room token derived from the secret. The
+  relay remembers the Host's token for each room (in memory, 7 days after last use), so while the
+  Host is briefly offline nobody else can take its place or kick the waiting Controller. If the
+  token doesn't match, the relay sends a `ZKRX` reject and closes the connection, without
+  evicting anyone. On a room no Host has used yet, the Host's token beats a waiting Controller's,
+  so a mis-paired Controller can't lock the Host out. The relay never forwards relay-control-looking
+  frames from a peer. The token cannot be turned into session keys, and the relay still sees
+  only ciphertext. Regenerating the pairing secret also rotates the room code.
+- **Why not TLS:** the relay forwards and drops *whole frames*, and a Controller can join
+  mid-stream. TLS records are chained, so the relay could neither drop them nor let a peer start
+  mid-stream.
+- **Limits:** a short custom secret can be guessed offline, either from a recorded `CHALLENGE`
+  (by someone posing as a Controller) or from the plaintext room token (by anyone on the network
+  path to the relay). Use the generated secret or a long random one. The relay connection
+  itself is not TLS, so an on-path attacker can replay the token to get into the room and
+  disrupt it (denial of service, not access). Someone who learns a *new* room code before the
+  Host first uses it could squat it; the Host then shows "远控码被占用", and refreshing fixes it.
+  No PAKE yet, and no per-connection "allow?" prompt on the Host.
 
 ## Project layout
 
@@ -193,6 +223,14 @@ project.yml      XcodeGen project definition
 xcodebuild test -project ZhiKong.xcodeproj -scheme ZhiKong -destination 'platform=macOS'
 ```
 
+Socket-level integration tests (real `HostServer` ↔ `ClientConnection` over Bonjour and over a
+local relay) are skipped by default. To run them:
+
+```sh
+TEST_RUNNER_ZHIKONG_NET_TESTS=1 TEST_RUNNER_ZHIKONG_RELAY_SCRIPT=$PWD/server/zkrelay.py \
+  xcodebuild test -project ZhiKong.xcodeproj -scheme ZhiKong -destination 'platform=macOS'
+```
+
 ## License
 
 [MIT](LICENSE) © 2026 White.
@@ -205,8 +243,9 @@ xcodebuild test -project ZhiKong.xcodeproj -scheme ZhiKong -destination 'platfor
 全程自研(ScreenCaptureKit 采集 + VideoToolbox HEVC 硬编 + Network.framework 传输),不依赖任何第三方 SDK。
 
 单 app、启动选角色:**控制端**操控、**被控端**共享屏幕并接受输入。局域网零配置(Bonjour 自动发现);
-外网需要你**自建**一台中转(见 `server/`),app 不内置任何中转地址。加密口令(`ZHIKONG_SECRET` / `relay.conf`)
-**绝不发给中转**,中转只能看到密文与房间码。
+外网需要你**自建**一台中转(见 `server/`),app 不内置任何中转地址。所有会话**强制端到端加密并双向认证**:
+被控端首次运行生成**配对口令**(存钥匙串),控制端首次连接时粘贴一次;口令**绝不发给中转**,
+中转只能看到密文、房间码与由口令派生的房间令牌。
 
 > 注意:本项目使用了部分私有/未公开的 Apple API(手势注入等),**大概率无法上架 Mac App Store**,适合自行编译或
 > 开发者 ID 公证分发;且属个人项目,按现状提供、不作担保。务必只在你自己拥有控制权的机器上运行被控端。

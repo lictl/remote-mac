@@ -17,8 +17,12 @@ final class EventInjector {
     private var lastPoint = CGPoint.zero
     /// 左键是否处于按下态——决定 mouseMove 应发 `.mouseMoved` 还是 `.leftMouseDragged`。
     private var leftDown = false
+    /// 已注入但未抬起的键/鼠标键。会话结束时 `releaseAll()` 补发抬起,防被控端卡键。
+    private var held = HeldInputTracker()
 
+    /// 注入一条事件。只在 HostServer 内部队列上调用(与 `releaseAll` 同线程,状态无需加锁)。
     func inject(_ event: InputEvent) {
+        held.record(event)
         let b = CGDisplayBounds(CGMainDisplayID())
         switch event {
         case .mouseMove(let nx, let ny):
@@ -62,6 +66,14 @@ final class EventInjector {
         case .missionControl(let up):
             missionControl(up: up)
         }
+    }
+
+    /// 会话结束(断开/被替换/控制端离线):把仍按着的键与鼠标键全部抬起。
+    /// 链路断了,控制端的 keyUp 永远到不了——不补发的话 ⌘/⇧ 会一直按在被控机上。
+    func releaseAll() {
+        let releases = held.releaseAll()
+        if !releases.isEmpty { NSLog("[直控] 会话结束,释放 %d 个按住的键/鼠标键", releases.count) }
+        releases.forEach(inject)
     }
 
     /// 切被控机的 Spaces。

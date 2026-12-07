@@ -32,6 +32,10 @@ final class HostController: NSObject {
     private var refreshButton: NSButton!
     private var copyHint: NSTextField!
     private var copyHintReset: DispatchWorkItem?
+    private var secretCaption: NSTextField!
+    private var secretLabel: NSTextField!
+    private var regenerateButton: NSButton!
+    private var secretCaptionReset: DispatchWorkItem?
     /// 顶层 AppDelegate 注入:点「切换角色」时停掉本端、回到角色选择窗。
     var onSwitchRole: (() -> Void)?
 
@@ -41,8 +45,11 @@ final class HostController: NSObject {
     private static let savedRoomKey = "zhikong.hostRoom"
     /// 外网中转配置(若有)。决定服务走中转还是局域网,以及展示的远控码。
     private var relayConfig: RelayConfig?
-    /// 局域网模式的端到端口令(可选,ZHIKONG_SECRET / relay.conf 第 2 字段)。配了 → LAN 也加密。
-    private var lanSecret: String?
+    /// 配对口令(协议 v2 必需,局域网/外网通用)。配置优先;否则钥匙串里首次运行自动生成的那个。
+    private var pairingSecret = ""
+    /// 口令来自配置(ZHIKONG_SECRET / relay.conf)→ 不在窗口里展示、也不允许重新生成。
+    private var secretFromConfig = false
+    private var pairingKeys: PairingKeys { PairingKeys(secret: pairingSecret) }
     /// 是否允许被远程控制(开关)。关 → 停止服务,中转上无 Host 在场,连不上。
     private var serving = true
     private var clientConnected = false
@@ -118,7 +125,8 @@ final class HostController: NSObject {
 
     /// 启动被控端(由顶层 AppDelegate 在选角色后调用)。
     func start() {
-        let w: CGFloat = 360, h: CGFloat = 234
+        loadPairingSecret()
+        let w: CGFloat = 360, h: CGFloat = 300
         let leftX: CGFloat = 22                 // 统一左边距;所有内容与「切换角色」左对齐
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: w, height: h),
                           styleMask: [.titled, .closable, .miniaturizable],
@@ -167,6 +175,30 @@ final class HostController: NSObject {
         copyHint.frame = NSRect(x: leftX, y: h - 128, width: 220, height: 14)
         content.addSubview(copyHint)
 
+        // 配对口令(控制端首次连接时粘贴一次;点击复制)+ 重新生成
+        secretCaption = NSTextField(labelWithString: "配对口令(控制端首次连接时填入)")
+        secretCaption.font = .systemFont(ofSize: 12, weight: .medium)
+        secretCaption.textColor = .secondaryLabelColor
+        secretCaption.alignment = .left
+        secretCaption.frame = NSRect(x: leftX, y: h - 162, width: w - leftX * 2, height: 15)
+        content.addSubview(secretCaption)
+
+        secretLabel = NSTextField(labelWithString: "")
+        secretLabel.font = .monospacedSystemFont(ofSize: 14, weight: .semibold)
+        secretLabel.alignment = .left
+        secretLabel.frame = NSRect(x: leftX, y: h - 188, width: 236, height: 20)
+        secretLabel.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(copySecret)))
+        content.addSubview(secretLabel)
+
+        regenerateButton = NSButton(title: "重新生成", target: self, action: #selector(regenerateSecret))
+        regenerateButton.bezelStyle = .rounded
+        regenerateButton.controlSize = .small
+        regenerateButton.sizeToFit()
+        let gbw = max(regenerateButton.frame.width, 72)
+        regenerateButton.frame = NSRect(x: w - leftX - gbw, y: h - 190, width: gbw, height: 24)
+        content.addSubview(regenerateButton)
+        updateSecretDisplay()
+
         // 允许远程控制开关(左)
         enableButton = NSButton(checkboxWithTitle: "允许远程控制", target: self, action: #selector(toggleServing(_:)))
         enableButton.state = .on
@@ -191,24 +223,23 @@ final class HostController: NSObject {
         // 远控常驻:阻止系统/显示器空闲休眠(否则人在外面时 Studio 睡了连不上、捕获停帧)。
         sleepInhibitor.begin(reason: "直控:远程被控服务运行中")
 
-        // 局域网:onClientConnected 即控制端直连;外网中转:它只代表连上了中转,控制端在不在靠 onPeerPresence。
-        server.onClientConnected = { [weak self] in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                if self.relayConfig == nil { self.clientConnected = true; self.refreshStatus() }
-            }
+        // "控制端已连接" = 已通过配对口令认证的会话(局域网/外网同一语义;只连上 TCP/中转不算)。
+        server.onSessionStarted = { [weak self] in
+            DispatchQueue.main.async { self?.clientConnected = true; self?.refreshStatus() }
         }
-        server.onClientDisconnected = { [weak self] in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                if self.relayConfig == nil { self.clientConnected = false; self.refreshStatus() }
-            }
+        // 会话结束:先在服务队列上(与注入同线程)把按住的键/鼠标键抬起,再更新状态。
+        // 强持有 injector:切换角色/退出时本控制器可能已释放,释放按键这一步不能被跳过。
+        server.onSessionEnded = { [weak self, injector] in
+            injector.releaseAll()
+            DispatchQueue.main.async { self?.clientConnected = false; self?.refreshStatus() }
         }
-        // 外网:中转报来控制端是否在线 → 准确反映"控制端已连接 / 等待连接"。
-        server.onPeerPresence = { [weak self] present in
-            DispatchQueue.main.async { self?.clientConnected = present; self?.refreshStatus() }
+        server.onRelayRejected = { [weak self] in
+            DispatchQueue.main.async { self?.showStatusNotice("⚠️ 中转拒绝:该远控码被占用,请点「刷新」换一个") }
         }
-        // 反向通道:收到 Client 输入事件 → 注入到 Studio(CGEventPost 线程安全,无需切主线程)。
+        server.onAuthFailed = { [weak self] in
+            DispatchQueue.main.async { self?.showStatusNotice("⚠️ 有设备尝试连接但配对口令不符,已拒绝") }
+        }
+        // 反向通道:已认证会话的输入事件 → 注入(在服务队列上;CGEventPost 线程安全)。
         server.onInputEvent = { [weak self] event in self?.injector.inject(event) }
 
         // 剪贴板双向同步:本机(Studio)复制 → 推给控制端;收到控制端的 → 写入本机(NSPasteboard 须主线程)。
@@ -230,9 +261,6 @@ final class HostController: NSObject {
         if let relay = RelayConfig.load() {
             relayConfig = relay
             NSLog("[直控] Host 外网模式 → 中转 %@:%d(端到端加密)", relay.host, Int(relay.port))
-            if relay.usesFallbackSecret {
-                NSLog("[直控] ⚠️ 未设独立端到端口令(relay.conf 第3字段 / ZHIKONG_SECRET),加密退化为房间码派生——防不住能看到握手的链路窃听者。建议两端配同一强口令。")
-            }
             // 外网画质(可用 env 调,免重编;改完重启 Host 生效)——默认**原画分辨率 + 7Mbps**(清晰与跟手的折中)。
             //   ZHIKONG_WAN_MAXDIM   分辨率长边上限,0/不设 = 原画;弱网想省流可设 1920/1440
             //   ZHIKONG_WAN_BITRATE  码率 bps(默认 7_000_000);还卡就调低(5000000/4000000),想更清且链路扛得住就调高
@@ -267,15 +295,11 @@ final class HostController: NSObject {
             captionLabel.stringValue = "远控码"
             codeLabel.stringValue = currentRoom
         } else {
-            lanSecret = RelayConfig.loadLANSecret()
-            captionLabel.stringValue = lanSecret != nil ? "局域网模式 · 已加密" : "局域网模式"
+            captionLabel.stringValue = "局域网模式 · 已加密"
             codeLabel.font = .systemFont(ofSize: 17, weight: .medium)
             codeLabel.stringValue = "控制端自动发现"
             refreshButton.isHidden = true   // 局域网无远控码,藏刷新
             copyHint.isHidden = true        // 无码可复制
-            if lanSecret == nil {
-                NSLog("[直控] 局域网未加密(未配口令)。如需加密同网会话:两端设同一 ZHIKONG_SECRET 或 ~/.zhikong/relay.conf 第 2 字段。")
-            }
         }
         applyServing()   // 按开关(默认开)启动服务
 
@@ -329,7 +353,7 @@ final class HostController: NSObject {
         captureGeneration += 1   // 使挂起的捕获重启/迟到的启动结果全部失效
         capture.stop()
         encoder.stop()
-        server.stop()
+        server.stop(waitUntilDone: true)   // 等会话结束回调跑完(释放被控端上按住的键)再返回
         clipboardSync.stop()
         sleepInhibitor.end()
     }
@@ -361,6 +385,92 @@ final class HostController: NSObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: work)
     }
 
+    // MARK: - 配对口令
+
+    /// 配置优先;否则读钥匙串,**确认没有**才生成一个存下(首次运行)。
+    /// 钥匙串读失败 → 返回 false,不生成新口令(否则会悄悄换掉口令、已配对的控制端全部失效)。
+    @discardableResult
+    private func loadPairingSecret() -> Bool {
+        if let configured = PairingSecret.configured() {
+            pairingSecret = configured
+            secretFromConfig = true
+            return true
+        }
+        secretFromConfig = false
+        do {
+            if let stored = try PairingStore.load(.host) {
+                pairingSecret = stored
+            } else {
+                let fresh = PairingSecret.generate()
+                guard PairingStore.save(fresh, .host) else { pairingSecret = ""; return false }
+                pairingSecret = fresh
+                NSLog("[直控] 已生成新的配对口令(存入钥匙串)")
+            }
+            return true
+        } catch {
+            pairingSecret = ""
+            return false
+        }
+    }
+
+    private var hasPairingSecret: Bool { !PairingSecret.canonical(pairingSecret).isEmpty }
+
+    private func updateSecretDisplay() {
+        if secretFromConfig {
+            secretLabel.stringValue = "已从配置读取"
+            secretLabel.font = .systemFont(ofSize: 13)
+            secretLabel.textColor = .secondaryLabelColor
+            secretCaption.stringValue = "配对口令(ZHIKONG_SECRET / relay.conf)"
+            regenerateButton.isHidden = true
+        } else if !hasPairingSecret {
+            secretLabel.stringValue = "钥匙串不可用"
+            secretLabel.textColor = .systemRed
+            secretCaption.stringValue = "无法读取配对口令:解锁钥匙串后切换一次『允许远程控制』"
+        } else {
+            secretLabel.stringValue = pairingSecret
+            secretLabel.textColor = .labelColor
+            secretCaption.stringValue = "配对口令(控制端首次连接时填入)"
+        }
+    }
+
+    @objc private func copySecret() {
+        guard !secretFromConfig, hasPairingSecret else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(pairingSecret, forType: .string)
+        let normal = secretCaption.stringValue
+        secretCaption.stringValue = "✓ 配对口令已复制"
+        secretCaption.textColor = .systemGreen
+        secretCaptionReset?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.secretCaption.stringValue = normal
+            self?.secretCaption.textColor = .secondaryLabelColor
+        }
+        secretCaptionReset = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: work)
+    }
+
+    /// 重新生成配对口令:所有已配对的控制端须重新填入新口令(当前会话立即断开)。
+    @objc private func regenerateSecret() {
+        guard !secretFromConfig else { return }
+        let alert = NSAlert()
+        alert.messageText = "重新生成配对口令?"
+        alert.informativeText = "旧口令立即失效:当前连接会断开,所有控制端都需要填入新口令才能再连。"
+        alert.addButton(withTitle: "重新生成")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let fresh = PairingSecret.generate()
+        guard PairingStore.save(fresh, .host) else {
+            showStatusNotice("⚠️ 钥匙串写入失败,配对口令未更改")
+            return
+        }
+        pairingSecret = fresh
+        updateSecretDisplay()
+        // 外网:同时换远控码。中转会记住"远控码 ↔ 旧口令令牌",沿用旧码会被当成冒名者拒绝。
+        if relayConfig != nil { rotateRoomCode() }
+        applyServing()   // 用新口令重启服务(旧会话断开)
+    }
+
     // MARK: - 被控开关 / 状态
 
     @objc private func toggleServing(_ sender: NSButton) {
@@ -371,12 +481,16 @@ final class HostController: NSObject {
     /// 刷新远控码:生成新码并持久化、旧码立即失效(已连的控制端会断,需用新码重连)。
     @objc private func refreshCode() {
         guard relayConfig != nil else { return }   // 局域网无码
+        rotateRoomCode()
+        clientConnected = false
+        applyServing()   // 用新码重连中转
+    }
+
+    private func rotateRoomCode() {
         currentRoom = RoomCode.generate()
         UserDefaults.standard.set(currentRoom, forKey: Self.savedRoomKey)   // 存下,重启沿用这个新码
         relayConfig = relayConfig?.with(room: currentRoom)
         codeLabel.stringValue = currentRoom
-        clientConnected = false
-        applyServing()   // 用新码重连中转
     }
 
     /// 按 `serving` 启停服务:开 → 连中转/起局域网监听;关 → 停服务(中转上无 Host 在场,连不上)。
@@ -384,8 +498,23 @@ final class HostController: NSObject {
     private func applyServing() {
         server.stop()
         clientConnected = false
+        // 口令缺失(钥匙串读失败)时每次启服前重试一次;仍不行就不服务——绝不以空口令/明文运行。
+        if serving && !hasPairingSecret {
+            loadPairingSecret()
+            updateSecretDisplay()
+        }
+        if serving && !hasPairingSecret {
+            refreshStatus()
+            statusLabel.stringValue = "⊘ 无配对口令,未启动服务"
+            statusLabel.textColor = .systemRed
+            return
+        }
         if serving {
-            if let relay = relayConfig { server.startRelay(relay) } else { server.start(secret: lanSecret) }
+            if let relay = relayConfig {
+                server.startRelay(relay, keys: pairingKeys)
+            } else {
+                server.start(keys: pairingKeys)
+            }
         }
         refreshStatus()
     }
@@ -406,6 +535,17 @@ final class HostController: NSObject {
         let newBitrate = controller.update(deliveryRatio: ratio)
         adaptive = controller
         encoder.updateBitRate(newBitrate)
+    }
+
+    /// 状态行临时提示(数秒后恢复为当前连接状态)。
+    private var statusNoticeReset: DispatchWorkItem?
+    private func showStatusNotice(_ text: String) {
+        statusLabel.stringValue = text
+        statusLabel.textColor = .systemOrange
+        statusNoticeReset?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.refreshStatus() }
+        statusNoticeReset = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
     }
 
     private func refreshStatus() {

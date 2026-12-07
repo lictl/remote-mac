@@ -11,6 +11,9 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     private var connectWindow: NSWindow!
     private var captionLabel: NSTextField!
     private var codeField: NSTextField!
+    /// 配对口令输入(被控端窗口上显示;连上成功后存钥匙串,下次自动预填)。
+    private var secretField: NSTextField!
+    private var secretCaption: NSTextField!
     private var connectButton: NSButton!
     private var connectStatus: NSTextField!
     private var backButton: NSTextField!
@@ -30,8 +33,12 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
     /// 外网中转基配置(地址 + 口令);连接时以它为底 `with(room:)`。nil=局域网(无需码)。
     private var relayConfigBase: RelayConfig?
-    /// 局域网模式的端到端口令(可选)。配了 → LAN 会话也加密(两端须一致)。
-    private var lanSecret: String?
+    /// 口令来自配置(ZHIKONG_SECRET / relay.conf)→ 输入框禁用。
+    private var secretFromConfig = false
+    /// 本次连接用的口令;认证成功后才写入钥匙串(输错的不存)。
+    private var attemptSecret: String?
+    /// 已发给被控端、尚未抬起的键/鼠标键。会话窗失焦/关闭时补发抬起(此后真实 keyUp 落在本机,被控端收不到)。
+    private var heldInput = HeldInputTracker()
     /// 本次连接尝试中,传输层是否就绪过(TCP 连上了被控端/中转)。
     /// 用于把超时失败分成两类:根本连不上 vs 连上了但收不到画面(口令不符/权限)。
     private var sawTransportReady = false
@@ -81,7 +88,9 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
         connectWindow.center()
         connectWindow.makeKeyAndOrderFront(nil)
-        connectWindow.makeFirstResponder(codeField)
+        // 首次使用(未存口令)先聚焦口令框;否则聚焦远控码。
+        let needsSecret = !secretFromConfig && secretField.stringValue.isEmpty
+        connectWindow.makeFirstResponder(needsSecret || !codeField.isEnabled ? secretField : codeField)
         NSApp.activate(ignoringOtherApps: true)
     }
 
@@ -117,6 +126,20 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         captionLabel.alignment = .left
         content.addSubview(captionLabel)
 
+        // 配对口令(被控端窗口上显示,首次填入后记住)
+        secretField = NSTextField(string: "")
+        secretField.placeholderString = "配对口令"
+        secretField.font = .monospacedSystemFont(ofSize: 13, weight: .medium)
+        secretField.alignment = .center
+        secretField.delegate = self
+        content.addSubview(secretField)
+
+        secretCaption = NSTextField(labelWithString: "配对口令(见被控端窗口,首次填入后自动记住)")
+        secretCaption.font = .systemFont(ofSize: 11)
+        secretCaption.textColor = .secondaryLabelColor
+        secretCaption.alignment = .left
+        content.addSubview(secretCaption)
+
         // 状态/提示:多行自动换行,**仅在有内容时撑高窗口**(无内容时窗口保持紧凑)。
         connectStatus = NSTextField(wrappingLabelWithString: "")
         connectStatus.font = .systemFont(ofSize: 11)
@@ -137,8 +160,10 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         let backH: CGFloat = 18, rowH: CGFloat = 28, capH: CGFloat = 14
         let topPad: CGFloat = 12, gapBackRow: CGFloat = 12, gapRowCap: CGFloat = 6
         let gapCapStatus: CGFloat = statusHeight > 0 ? 9 : 0
+        let gapCapRow2: CGFloat = 10, row2H: CGFloat = 24
         let bottomPad: CGFloat = 16
-        let contentH = topPad + backH + gapBackRow + rowH + gapRowCap + capH + gapCapStatus + statusHeight + bottomPad
+        let contentH = topPad + backH + gapBackRow + rowH + gapRowCap + capH
+            + gapCapRow2 + row2H + gapRowCap + capH + gapCapStatus + statusHeight + bottomPad
 
         let topY = connectWindow.frame.maxY                 // 保持顶边不动
         connectWindow.setContentSize(NSSize(width: w, height: contentH))
@@ -152,7 +177,11 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         connectButton.frame = NSRect(x: w - padX - btnW, y: rowY, width: btnW, height: rowH)
         let capY = rowY - gapRowCap - capH
         captionLabel.frame = NSRect(x: padX, y: capY, width: fieldW, height: capH)
-        connectStatus.frame = NSRect(x: padX, y: capY - gapCapStatus - statusHeight, width: w - padX - padX, height: statusHeight)
+        let row2Y = capY - gapCapRow2 - row2H
+        secretField.frame = NSRect(x: padX, y: row2Y, width: fieldW, height: row2H)
+        let cap2Y = row2Y - gapRowCap - capH
+        secretCaption.frame = NSRect(x: padX, y: cap2Y, width: w - padX - padX, height: capH)
+        connectStatus.frame = NSRect(x: padX, y: cap2Y - gapCapStatus - statusHeight, width: w - padX - padX, height: statusHeight)
     }
 
     /// 设状态文案并按内容高度撑高/收起窗口(空串=收起到紧凑)。所有状态展示统一走这里。
@@ -186,7 +215,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         controlView = RemoteControlView(frame: sessionWindow.contentView!.bounds)
         controlView.autoresizingMask = [.width, .height]
         sessionWindow.contentView?.addSubview(controlView)
-        controlView.onInput = { [weak self] event in self?.conn.send(event) }
+        controlView.onInput = { [weak self] event in self?.sendInput(event) }
 
         // 居中状态浮层:无画面时给提示(连接中/等待/被控端没开等),收到首帧即隐藏。
         let sw: CGFloat = 520, sh: CGFloat = 120
@@ -209,20 +238,52 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     @objc private func connectTapped() {
         if connecting { cancelConnecting(); return }   // 连接中再点同一按钮 = 取消
         guard !sessionWindow.isVisible else { return }   // 已在会话不处理
+        guard let secret = resolveSecret() else {
+            showConnectError("请填入配对口令(显示在被控端窗口上)")
+            connectWindow.makeFirstResponder(secretField)
+            return
+        }
+        attemptSecret = secret
+        let keys = PairingKeys(secret: secret)
         if let base = relayConfigBase {   // 外网
             let code = RoomCode.normalize(codeField.stringValue)   // 去空格 + 转大写,避免大小写不匹配
             guard !code.isEmpty else { showConnectError("请输入远控码"); return }
             codeField.stringValue = code
             UserDefaults.standard.set(code, forKey: "zhikong.lastRoom")   // 记住,下次预填
             beginConnecting()
-            conn.reconnect(to: base.with(room: code))   // 首次连接/换房间统一走 reconnect
+            conn.reconnect(to: base.with(room: code), keys: keys)   // 首次连接/换房间统一走 reconnect
             startFeedbackTimer()
         } else {                          // 局域网
             beginConnecting()
-            conn.start(secret: lanSecret)
+            conn.start(keys: keys)
         }
-        // 注意:此处**不再**直接 openSession()。会话窗只在拿到正向信号(被控端在线 / 收到首帧)后才开,
-        // 见 onPeerPresence / onPacket → openSession();失败则 connectTimedOut() 留在小窗报错。
+        // 注意:此处**不**直接 openSession()。会话窗只在**认证成功**(onSessionReady)或收到首帧后才开;
+        // 失败则 connectTimedOut() / onAuthFailed 留在小窗报错。
+    }
+
+    /// 配置口令优先;否则用输入框(规范化后非空才算)。
+    private func resolveSecret() -> String? {
+        if secretFromConfig { return PairingSecret.configured() }
+        let raw = secretField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return PairingSecret.canonical(raw).isEmpty ? nil : raw
+    }
+
+    // MARK: - 输入转发 / 防卡键
+
+    /// 所有发往被控端的输入都经这里(主线程):记账"按住"的键,便于失焦时补发抬起。
+    private func sendInput(_ event: InputEvent) {
+        heldInput.record(event)
+        conn.send(event)
+    }
+
+    /// 补发所有仍按着的键/鼠标键的抬起(会话窗失焦、app 切走、会话结束时)。
+    @objc private func releaseHeldInput() {
+        for event in heldInput.releaseAll() { conn.send(event) }
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === sessionWindow else { return }
+        releaseHeldInput()
     }
 
     /// 进入"连接中"状态:禁用按钮、起超时计时,清空上次画面状态。
@@ -248,10 +309,12 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         let reason: String
         if relayConfigBase == nil {
             reason = sawTransportReady
-                ? "已连上被控端但收不到画面。请检查:两端口令是否一致(ZHIKONG_SECRET / relay.conf)、被控端是否已授权『屏幕录制』。"
+                ? "已连上被控端,但配对验证没有完成。请确认被控端在运行且勾选了『允许远程控制』。"
                 : "未发现局域网被控端。请确认对方已打开「直控」选『被控端』，且在同一网络。"
         } else if sawPeerPresence {
-            reason = "被控端不在线。请确认对方已打开「直控」、勾选『允许远程控制』，且远控码一致。"
+            reason = peerOnline
+                ? "被控端在线,但配对验证没有完成(网络太差?)。请重试。"
+                : "被控端不在线。请确认对方已打开「直控」、勾选『允许远程控制』，且远控码一致。"
         } else {
             reason = "连不上中转。请检查网络，或中转地址配置(~/.zhikong/relay.conf)。"
         }
@@ -333,7 +396,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             self.sessionStatus.stringValue = """
             被控端在线,但收不到画面。请检查被控端:
             ① 已授权『屏幕录制』(系统设置›隐私与安全性,授权后需重启「直控」)
-            ② 两端口令一致(若设过 ZHIKONG_SECRET)
+            ② 被控端「直控」运行正常(可在被控端切换一次『允许远程控制』)
             """
         }
     }
@@ -370,6 +433,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
     /// 统一清理会话相关连接/计时/播放与状态(回到干净的"未连接")。
     private func teardownSession() {
+        releaseHeldInput()   // 先补发抬起(链路还在时尽量送达;被控端会话结束时也会自行释放)
         conn.stop()
         feedbackTimer?.invalidate(); feedbackTimer = nil
         noVideoTimer?.invalidate(); noVideoTimer = nil
@@ -392,25 +456,60 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
     // MARK: - 连接回调 / 捕获
 
+    /// 连接回调(内部队列上)→ 主线程。记下回调所属的那一轮尝试,到主线程时若用户已取消/重连则丢弃,
+    /// 防止上一轮迟到的"认证成功/断开"作用到新一轮连接上。
+    private func onMainIfCurrent(_ body: @escaping () -> Void) {
+        let epoch = conn.callbackEpoch
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.conn.isCurrent(epoch) else { return }
+            body()
+        }
+    }
+
     private func setupConnectionCallbacks() {
         conn.onStateChange = { [weak self] text in
-            DispatchQueue.main.async { self?.setConnectStatus(text) }
+            self?.onMainIfCurrent { self?.setConnectStatus(text) }
         }
         // 传输层就绪(TCP 连上被控端/中转)——记下,供超时报错区分"连不上"与"连上但收不到画面"。
         conn.onReady = { [weak self] in
-            DispatchQueue.main.async { self?.sawTransportReady = true }
+            self?.onMainIfCurrent { self?.sawTransportReady = true }
+        }
+        // 认证成功 = 正向信号:开会话窗;口令正确 → 存钥匙串(下次预填)。
+        conn.onSessionReady = { [weak self] in
+            self?.onMainIfCurrent {
+                guard let self else { return }
+                if !self.secretFromConfig, let secret = self.attemptSecret, (try? PairingStore.load(.client)) != secret {
+                    PairingStore.save(secret, .client)
+                }
+                self.peerOnline = true
+                self.openSession()
+                self.updateSessionOverlay()
+            }
+        }
+        // 认证失败(口令不符 / 中转拒绝令牌):连接中 → 小窗报错;会话中 → 回小窗。重连已停,不会无限重试。
+        conn.onAuthFailed = { [weak self] reason in
+            self?.onMainIfCurrent {
+                guard let self else { return }
+                if self.connecting {
+                    self.failConnect(reason)
+                    self.connectWindow.makeFirstResponder(self.secretField)
+                } else if self.sessionWindow.isVisible {
+                    self.leaveSession(reason: reason)
+                }
+            }
         }
         // 中转报来被控端在线状态。驱动三件事:
         //  ① 连接中 + 在线 → 打开会话窗(正向信号);② 连接中 + 不在线 → 留在小窗等待;
         //  ③ 会话中 + 掉线 → 起宽限,超时回连接窗(被控端退出);④ 会话中 + 恢复在线 → 取消宽限、续播。
         conn.onPeerPresence = { [weak self] present in
-            DispatchQueue.main.async {
+            self?.onMainIfCurrent {
                 guard let self else { return }
                 self.sawPeerPresence = true
                 self.peerOnline = present
                 if present {
                     self.peerLostTimer?.invalidate(); self.peerLostTimer = nil
-                    if self.connecting { self.openSession(); return }
+                    // 在线只代表对端在中转上;开会话窗要等认证成功(onSessionReady)。
+                    if self.connecting { self.setConnectStatus("被控端在线,正在验证配对口令…"); return }
                     self.updateSessionOverlay()
                 } else {
                     if self.connecting {
@@ -429,7 +528,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         conn.onDisconnect = { [weak self] in
             guard let self else { return }
             self.audioPlayer.reset()
-            DispatchQueue.main.async {
+            self.onMainIfCurrent {
                 self.firstFrameReceived = false
                 self.controlView.clear()
                 if self.relayConfigBase == nil {
@@ -449,7 +548,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             }
         }
         conn.onClipboard = { [weak self] text in
-            DispatchQueue.main.async { self?.clipboardSync.applyRemote(text) }
+            self?.onMainIfCurrent { self?.clipboardSync.applyRemote(text) }
         }
         conn.onPacket = { [weak self] packet in
             guard let self else { return }
@@ -461,7 +560,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
                 NSLog("[直控-Client] 重建 CMSampleBuffer 失败(pts=\(packet.pts), key=\(packet.isKeyframe)),已请求关键帧")
                 return
             }
-            DispatchQueue.main.async {
+            self.onMainIfCurrent {
                 self.onFirstVideoFrame()        // 标记已出画面 + 隐藏浮层
                 self.openSession()              // 幂等:连接中收到首帧 = 正向信号 → 开窗;已在会话则 no-op
                 self.controlView.enqueue(sample)
@@ -480,21 +579,31 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             setConnectStatus("提示:键盘快捷键透传需在 系统设置›隐私›辅助功能 授权后重启")
         }
         keyCapture.shouldCapture = { [weak self] in self?.isRemoteActive ?? false }
-        keyCapture.onKey = { [weak self] event in self?.conn.send(event) }
+        keyCapture.onKey = { [weak self] event in self?.sendInput(event) }
         keyCapture.start()
 
         gestureCapture.shouldCapture = { [weak self] in self?.isRemoteActive ?? false }
-        gestureCapture.onSwitchSpace = { [weak self] left in self?.conn.send(.switchSpace(left: left)) }
-        gestureCapture.onVerticalGesture = { [weak self] up in self?.conn.send(.missionControl(up: up)) }
+        gestureCapture.onSwitchSpace = { [weak self] left in self?.sendInput(.switchSpace(left: left)) }
+        gestureCapture.onVerticalGesture = { [weak self] up in self?.sendInput(.missionControl(up: up)) }
+        // app 切走(Cmd+Tab 被 tap 吃掉,但点 Dock/通知等仍会切走)→ 补发抬起。
+        NotificationCenter.default.addObserver(self, selector: #selector(releaseHeldInput),
+                                               name: NSApplication.didResignActiveNotification, object: nil)
         gestureCapture.start()
     }
 
     private func loadConfigAndPrefill() {
+        if PairingSecret.configured() != nil {
+            secretFromConfig = true
+            secretField.stringValue = ""
+            secretField.placeholderString = "已从配置读取"
+            secretField.isEnabled = false
+            secretCaption.stringValue = "配对口令来自 ZHIKONG_SECRET / relay.conf"
+        } else {
+            secretFromConfig = false
+            secretField.stringValue = (try? PairingStore.load(.client)) ?? ""
+        }
         if let relay = RelayConfig.load() {
             NSLog("[直控] Client 外网模式 → 中转 %@:%d(端到端加密)", relay.host, Int(relay.port))
-            if relay.usesFallbackSecret {
-                NSLog("[直控] ⚠️ 未设独立端到端口令(relay.conf 第3字段 / ZHIKONG_SECRET),加密退化为房间码派生——防不住能看到握手的链路窃听者。建议两端配同一强口令。")
-            }
             relayConfigBase = relay
             captionLabel.stringValue = "输入被控端的远控码"
             // 远控码是动态的(被控端窗口上显示):预填上次连过的;配置固定了码(ZHIKONG_ROOM)则用它。
@@ -502,8 +611,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             codeField.stringValue = relay.room.isEmpty ? lastUsed : relay.room
         } else {
             relayConfigBase = nil
-            lanSecret = RelayConfig.loadLANSecret()
-            captionLabel.stringValue = lanSecret != nil ? "局域网模式(加密) · 无需远控码" : "局域网模式 · 无需远控码"
+            captionLabel.stringValue = "局域网模式(加密) · 无需远控码"
             codeField.stringValue = ""
             codeField.placeholderString = "—"
             codeField.isEnabled = false
