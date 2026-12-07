@@ -38,6 +38,13 @@ final class HostController: NSObject {
     private var secretCaptionReset: DispatchWorkItem?
     /// 顶层 AppDelegate 注入:点「切换角色」时停掉本端、回到角色选择窗。
     var onSwitchRole: (() -> Void)?
+    /// 菜单栏图标 + 菜单(被控端常驻入口)。
+    private var statusBar: HostStatusBar?
+    private let permissionGuide = PermissionGuideController()
+    /// 菜单顶部的临时告警(如远控码被占用),随状态行提示一起过期。
+    private var menuNotice: String?
+    /// 权限未齐时定期复查(用户可能在系统设置里打开了开关),齐了就停。
+    private var permissionWatch: Timer?
 
     /// 当前远控码(动态生成、**持久化**:不每次启动都换,重启沿用上次;只在点「刷新」时换)。
     private var currentRoom = ""
@@ -94,6 +101,15 @@ final class HostController: NSObject {
     /// 回调由引擎保证在主线程,与本控制器其余状态同线程。
     private func startCaptureWithRetry() {
         let gen = captureGeneration
+        // 未授权屏幕录制时不去碰 ScreenCaptureKit(否则每次重试都可能触发系统弹窗);
+        // 授权在权限引导里完成,通常要重启进程才生效——这里低频复查即可。
+        guard HostPermission.screenRecording.status == .granted else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                guard let self, gen == self.captureGeneration else { return }
+                self.startCaptureWithRetry()
+            }
+            return
+        }
         capture.start { [weak self] error in
             guard let self else { return }
             // stop()/切角色已发生 → 迟到的成功要立即拆掉,不能留下幽灵流;迟到的失败直接忽略。
@@ -123,8 +139,10 @@ final class HostController: NSObject {
         }
     }
 
-    /// 启动被控端(由顶层 AppDelegate 在选角色后调用)。
-    func start() {
+    /// 启动被控端(由顶层 AppDelegate 调用)。
+    /// `showWindow`:用户刚选了被控端 → 弹出窗口;开机自启/记住的角色 → 静默,只在菜单栏出现。
+    /// 无论哪种,必需权限没齐都会弹权限引导。
+    func start(showWindow: Bool) {
         loadPairingSecret()
         let w: CGFloat = 360, h: CGFloat = 300
         let leftX: CGFloat = 22                 // 统一左边距;所有内容与「切换角色」左对齐
@@ -141,6 +159,12 @@ final class HostController: NSObject {
         let back = makeLinkLabel("‹ 切换角色", target: self, action: #selector(switchRoleTapped))
         back.frame = NSRect(x: leftX, y: h - 32, width: 110, height: 18)
         content.addSubview(back)
+
+        // 权限设置…(右上角)
+        let perms = makeLinkLabel("权限设置…", target: self, action: #selector(showPermissionGuide))
+        perms.alignment = .right
+        perms.frame = NSRect(x: w - leftX - 110, y: h - 32, width: 110, height: 18)
+        content.addSubview(perms)
 
         // "远控码" / "局域网模式" 标题(左)
         captionLabel = NSTextField(labelWithString: "远控码")
@@ -215,11 +239,7 @@ final class HostController: NSObject {
         content.addSubview(statusLabel)
 
         window.center()
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-
-        // 注入前提:检查/申请辅助功能权限(未授权会弹系统授权面板)。
-        injector.ensureAccessibility()
+        // 辅助功能/屏幕录制的申请统一由权限引导负责(不再启动即弹系统对话框)。
         // 远控常驻:阻止系统/显示器空闲休眠(否则人在外面时 Studio 睡了连不上、捕获停帧)。
         sleepInhibitor.begin(reason: "直控:远程被控服务运行中")
 
@@ -346,10 +366,90 @@ final class HostController: NSObject {
         }
 
         startCaptureWithRetry()
+
+        installStatusBar()
+        permissionGuide.onDone = { [weak self] launchAtLogin in
+            AppLifecycle.setLaunchAtLogin(launchAtLogin)
+            self?.refreshStatus()
+            self?.showWindow()
+        }
+        if !HostPermission.requiredGranted {
+            permissionGuide.show()
+            watchPermissions()
+        } else if showWindow || AppLifecycle.permissionGuidePending {
+            // 为授权而重启回来、且权限已齐 → 弹窗口作为"完成"反馈
+            AppLifecycle.permissionGuidePending = false
+            self.showWindow()
+        }
+        refreshStatus()
     }
 
-    /// 停止(由顶层 AppDelegate 在退出时调用)。
+    // MARK: - 菜单栏 / 权限
+
+    private func installStatusBar() {
+        statusBar = HostStatusBar(
+            state: { [unowned self] in
+                HostStatusBar.State(
+                    serving: self.serving,
+                    connected: self.clientConnected,
+                    roomCode: self.relayConfig != nil ? self.currentRoom : nil,
+                    canCopySecret: !self.secretFromConfig && self.hasPairingSecret,
+                    permissionsReady: HostPermission.requiredGranted,
+                    launchAtLogin: AppLifecycle.loginItemState,
+                    notice: self.menuNotice)
+            },
+            actions: HostStatusBar.Actions(
+                copyRoomCode: { [weak self] in self?.copyCode() },
+                copySecret: { [weak self] in self?.copySecret() },
+                toggleServing: { [weak self] in
+                    guard let self else { return }
+                    self.serving.toggle()
+                    self.enableButton.state = self.serving ? .on : .off
+                    self.applyServing()
+                },
+                refreshRoomCode: { [weak self] in self?.refreshCode() },
+                regenerateSecret: { [weak self] in self?.regenerateSecret() },
+                showPermissions: { [weak self] in self?.showPermissionGuide() },
+                toggleLaunchAtLogin: {
+                    AppLifecycle.setLaunchAtLogin(AppLifecycle.loginItemState == .disabled)
+                },
+                showWindow: { [weak self] in self?.showWindow() },
+                switchRole: { [weak self] in self?.switchRoleTapped() },
+                quit: { [weak self] in self?.confirmQuit() }))
+    }
+
+    @objc private func showPermissionGuide() {
+        permissionGuide.show()
+        watchPermissions()
+    }
+
+    /// 权限未齐时每 2s 复查一次,更新菜单栏图标与状态行;齐了即停。
+    private func watchPermissions() {
+        permissionWatch?.invalidate()
+        let t = Timer(timeInterval: 2, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            self.refreshStatus()
+            if HostPermission.requiredGranted { timer.invalidate(); self.permissionWatch = nil }
+        }
+        RunLoop.main.add(t, forMode: .common)
+        permissionWatch = t
+    }
+
+    private func confirmQuit() {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "退出直控?"
+        alert.informativeText = "退出后这台 Mac 将无法被远程控制,直到下次启动直控。"
+        alert.addButton(withTitle: "退出")
+        alert.addButton(withTitle: "取消")
+        if alert.runModal() == .alertFirstButtonReturn { NSApp.terminate(nil) }
+    }
+
+    /// 停止(由顶层 AppDelegate 在退出/切换角色时调用)。
     func stop() {
+        statusBar?.remove(); statusBar = nil
+        permissionGuide.close()
+        permissionWatch?.invalidate(); permissionWatch = nil
         captureGeneration += 1   // 使挂起的捕获重启/迟到的启动结果全部失效
         capture.stop()
         encoder.stop()
@@ -359,11 +459,21 @@ final class HostController: NSObject {
     }
     /// 被控端须常驻:顶层 AppDelegate 据此让"关窗不退出"。
     var staysResidentOnWindowClose: Bool { true }
-    /// 点 Dock 图标(窗口被关掉后)重新唤出小窗口。
-    func showWindow() { window.makeKeyAndOrderFront(nil) }
+    /// 唤出被控端小窗口(菜单栏「显示被控端窗口」/ 再次打开 app)。
+    func showWindow() {
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
 
     /// 点「切换角色」:收起本窗口,请求顶层回到角色选择(AppDelegate 负责 stop 本端)。
     @objc private func switchRoleTapped() {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "不再把这台 Mac 作为被控端?"
+        alert.informativeText = "被控服务会停止,菜单栏图标消失,并取消登录时启动。之后可在角色选择里重新选择。"
+        alert.addButton(withTitle: "切换角色")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
         window.orderOut(nil)
         onSwitchRole?()
     }
@@ -453,6 +563,7 @@ final class HostController: NSObject {
     /// 重新生成配对口令:所有已配对的控制端须重新填入新口令(当前会话立即断开)。
     @objc private func regenerateSecret() {
         guard !secretFromConfig else { return }
+        NSApp.activate(ignoringOtherApps: true)   // 从菜单栏触发时 app 可能不在前台,弹窗会被压在后面
         let alert = NSAlert()
         alert.messageText = "重新生成配对口令?"
         alert.informativeText = "旧口令立即失效:当前连接会断开,所有控制端都需要填入新口令才能再连。"
@@ -542,8 +653,9 @@ final class HostController: NSObject {
     private func showStatusNotice(_ text: String) {
         statusLabel.stringValue = text
         statusLabel.textColor = .systemOrange
+        menuNotice = text
         statusNoticeReset?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.refreshStatus() }
+        let work = DispatchWorkItem { [weak self] in self?.menuNotice = nil; self?.refreshStatus() }
         statusNoticeReset = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: work)
     }
@@ -551,7 +663,11 @@ final class HostController: NSObject {
     private func refreshStatus() {
         // 同步「对端在场」镜像给捕获/编码线程(所有 serving/clientConnected 变化都经过这里)。
         setPeerActive(serving && clientConnected)
-        if !serving {
+        statusBar?.refreshIcon()
+        if serving && !HostPermission.requiredGranted {
+            statusLabel.stringValue = "⚠️ 权限未完成 — 点右上角「权限设置…」"
+            statusLabel.textColor = .systemOrange
+        } else if !serving {
             statusLabel.stringValue = "⊘ 已关闭"
             statusLabel.textColor = .secondaryLabelColor
         } else if clientConnected {

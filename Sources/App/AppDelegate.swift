@@ -8,13 +8,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var client: ClientController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // 可用 env 跳过角色选择直接进入(如常驻被控端开机自启):ZHIKONG_ROLE=host / client。
-        switch ProcessInfo.processInfo.environment["ZHIKONG_ROLE"] {
-        case "host":   startHost()
-        case "client": startClient()
-        default:       showRolePicker()
+        // 角色来源:env(ZHIKONG_ROLE=host/client)> 记住的被控端角色 > 角色选择窗。
+        // 记住的被控端 = 常驻服务:开机自启、系统「退出并重新打开」后都静默回到菜单栏服务状态。
+        // 单元测试以本 app 为宿主:不启动任何角色(否则记住的被控端会在跑测试时真的开服务、挂菜单栏)。
+        if AppDelegate.isRunningUnitTests { return }
+        switch AppDelegate.launchRole {
+        case .host:   startHost(showWindow: false)
+        case .client: startClient()
+        case nil:     showRolePicker()
         }
-        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    static var isRunningUnitTests: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
+    /// 启动时应进入的角色(main.swift 也据此提前设好激活策略,避免被控端闪一下 Dock 图标)。
+    static var launchRole: AppLifecycle.Role? {
+        if isRunningUnitTests { return nil }
+        switch ProcessInfo.processInfo.environment["ZHIKONG_ROLE"] {
+        case "host":   return .host
+        case "client": return .client
+        default:       return AppLifecycle.savedRole
+        }
     }
 
     // MARK: - 角色选择
@@ -57,25 +73,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func pickClient() { startClient() }
-    @objc private func pickHost() { startHost() }
+    @objc private func pickHost() { startHost(showWindow: true) }
 
     private func startClient() {
         roleWindow?.orderOut(nil)
+        NSApp.setActivationPolicy(.regular)
         let c = ClientController(); client = c
         c.onSwitchRole = { [weak self] in self?.switchRole() }
         c.start()
     }
-    private func startHost() {
+    /// 被控端:记住角色、以菜单栏 app 运行(无 Dock 图标)。
+    private func startHost(showWindow: Bool) {
         roleWindow?.orderOut(nil)
+        AppLifecycle.savedRole = .host
+        NSApp.setActivationPolicy(.accessory)
         let hc = HostController(); host = hc
         hc.onSwitchRole = { [weak self] in self?.switchRole() }
-        hc.start()
+        hc.start(showWindow: showWindow)
     }
 
     /// 从当前角色返回选择窗:停掉并释放当前角色,重新展示角色选择(控制器已先 orderOut 自己的窗口)。
+    /// 离开被控端 = 不再常驻:忘掉角色、取消登录时启动(否则开机会冒出一个角色选择窗)。
     private func switchRole() {
+        if host != nil {
+            AppLifecycle.savedRole = nil
+            AppLifecycle.setLaunchAtLogin(false)
+        }
         host?.stop(); host = nil
         client?.stop(); client = nil
+        NSApp.setActivationPolicy(.regular)
         showRolePicker()
     }
 
@@ -94,9 +120,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if !flag {
-            if let host { host.showWindow() }
-            else if client == nil { roleWindow.makeKeyAndOrderFront(nil) }
+        // 被控端在菜单栏常驻:再次打开 app(Finder/启动台/Spotlight)= 唤出被控端窗口。
+        if let host {
+            host.showWindow()
+        } else if !flag, client == nil {
+            roleWindow.makeKeyAndOrderFront(nil)
         }
         return true
     }

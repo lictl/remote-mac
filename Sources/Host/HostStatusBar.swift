@@ -1,0 +1,147 @@
+import AppKit
+
+/// 被控端菜单栏图标 + 菜单。被控端以菜单栏常驻(无 Dock 图标),这里是它的主要入口。
+///
+/// 菜单每次打开时按 `state()` 重建(状态随时在变:连接、远控码、权限、登录项),
+/// 动作经闭包交回 HostController。
+final class HostStatusBar: NSObject, NSMenuDelegate {
+    struct State {
+        var serving: Bool
+        var connected: Bool
+        /// 外网远控码;局域网为 nil。
+        var roomCode: String?
+        /// 配对口令可复制(钥匙串里有、且不是来自配置文件)。
+        var canCopySecret: Bool
+        var permissionsReady: Bool
+        var launchAtLogin: AppLifecycle.LoginItemState
+        /// 临时告警(如"远控码被占用"),有则显示在菜单顶部。
+        var notice: String?
+    }
+
+    struct Actions {
+        var copyRoomCode: () -> Void
+        var copySecret: () -> Void
+        var toggleServing: () -> Void
+        var refreshRoomCode: () -> Void
+        var regenerateSecret: () -> Void
+        var showPermissions: () -> Void
+        var toggleLaunchAtLogin: () -> Void
+        var showWindow: () -> Void
+        var switchRole: () -> Void
+        var quit: () -> Void
+    }
+
+    private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private(set) var menu = NSMenu()
+    private let state: () -> State
+    private let actions: Actions
+
+    init(state: @escaping () -> State, actions: Actions) {
+        self.state = state
+        self.actions = actions
+        super.init()
+        menu.delegate = self
+        menu.autoenablesItems = false
+        item.menu = menu
+        refreshIcon()
+    }
+
+    func remove() {
+        NSStatusBar.system.removeStatusItem(item)
+    }
+
+    /// 按当前状态更新图标与悬停提示(状态变化时由 HostController 调)。
+    func refreshIcon() {
+        let s = state()
+        let symbol: String
+        let tip: String
+        if !s.permissionsReady {
+            symbol = "display.trianglebadge.exclamationmark"; tip = "直控 · 被控端权限未完成"
+        } else if !s.serving {
+            symbol = "pause.rectangle"; tip = "直控 · 已暂停远程控制"
+        } else if s.connected {
+            symbol = "rectangle.inset.filled.and.person.filled"; tip = "直控 · 控制端已连接"
+        } else {
+            symbol = "display"; tip = "直控 · 等待连接"
+        }
+        let image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
+            ?? NSImage(systemSymbolName: "display", accessibilityDescription: tip)
+        image?.isTemplate = true
+        item.button?.image = image
+        item.button?.toolTip = tip
+    }
+
+    // MARK: - 菜单
+
+    /// 菜单只有一个(`self.menu`);参数即它本身,统一操作 `self.menu`。
+    func menuNeedsUpdate(_: NSMenu) {
+        let s = state()
+        menu.removeAllItems()
+
+        if let notice = s.notice { addInfo(notice) }
+        if !s.permissionsReady {
+            add("⚠️ 权限未完成 — 点此设置…", actions.showPermissions)
+            menu.addItem(.separator())
+        }
+
+        let status: String
+        if !s.serving { status = "⊘ 远程控制已暂停" }
+        else if s.connected { status = "● 控制端已连接" }
+        else { status = "○ 等待控制端连接" }
+        addInfo(status)
+
+        if let code = s.roomCode {
+            add("远控码  \(code)", actions.copyRoomCode, tip: "点击复制")
+        } else {
+            addInfo("局域网模式(控制端自动发现)")
+        }
+        if s.canCopySecret { add("复制配对口令", actions.copySecret) }
+
+        menu.addItem(.separator())
+        add("允许远程控制", actions.toggleServing, checked: s.serving)
+        if s.roomCode != nil { add("刷新远控码", actions.refreshRoomCode) }
+        if s.canCopySecret { add("重新生成配对口令…", actions.regenerateSecret) }
+
+        menu.addItem(.separator())
+        add("权限设置…", actions.showPermissions)
+        let login = add(s.launchAtLogin == .needsApproval ? "登录时启动(待在系统设置中批准)" : "登录时启动",
+                        actions.toggleLaunchAtLogin, checked: s.launchAtLogin != .disabled)
+        login.state = s.launchAtLogin == .enabled ? .on : (s.launchAtLogin == .needsApproval ? .mixed : .off)
+        add("显示被控端窗口", actions.showWindow)
+
+        menu.addItem(.separator())
+        add("切换为控制端…", actions.switchRole)
+        add("退出直控", actions.quit, key: "q")
+    }
+
+    private func addInfo(_ title: String) {
+        let i = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        i.isEnabled = false
+        menu.addItem(i)
+    }
+
+    @discardableResult
+    private func add(_ title: String, _ action: @escaping () -> Void,
+                     checked: Bool? = nil, tip: String? = nil, key: String = "") -> NSMenuItem {
+        let i = ClosureMenuItem(title: title, keyEquivalent: key, handler: action)
+        if let checked { i.state = checked ? .on : .off }
+        i.toolTip = tip
+        menu.addItem(i)
+        return i
+    }
+}
+
+/// 以闭包为动作的菜单项(省去为每项写 @objc 选择器)。
+private final class ClosureMenuItem: NSMenuItem {
+    private let handler: () -> Void
+
+    init(title: String, keyEquivalent: String, handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: #selector(fire), keyEquivalent: keyEquivalent)
+        target = self
+    }
+
+    required init(coder: NSCoder) { fatalError("init(coder:) unsupported") }
+
+    @objc private func fire() { handler() }
+}

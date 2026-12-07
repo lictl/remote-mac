@@ -58,6 +58,9 @@ VideoToolbox (HEVC), and Network.framework — no third-party SDKs.
 - **Fast recovery** — the client requests an instant keyframe when it can't decode (mid-stream
   join, loss); the Host forces one for new viewers; capture auto-restarts with backoff if
   ScreenCaptureKit dies (display deep-sleep, logout), so the resident Host heals itself.
+- **Always-on Host in the menu bar** — the Host role is remembered and can launch at login.
+  It runs as a menu bar app (no Dock icon) showing status, room code, copy pairing secret,
+  pause/resume, refresh code, permissions and quit.
 - **Input passthrough** — mouse, keyboard, scroll, and Mission Control / Spaces gestures.
   Held keys and mouse buttons are released when a session ends or the Controller window loses
   focus, so nothing stays stuck on the Host.
@@ -126,9 +129,12 @@ ZHIKONG_ROLE=host   open -n build/Build/Products/Debug/ZhiKong.app   # run as Ho
 ZHIKONG_ROLE=client open -n build/Build/Products/Debug/ZhiKong.app   # run as Controller
 ```
 
-**Permissions** (Host machine, granted on first run via System Settings, then restart the app):
-*Screen Recording*, *Accessibility* (input injection), and *Automation → System Events*
-(Mission Control / Spaces gestures).
+**Permissions** (Host machine): *Screen Recording*, *Accessibility* (input injection), and
+optionally *Automation → System Events* (Mission Control / Spaces gestures). Choosing the Host
+role opens a permission guide with a status for each permission and a button that jumps to the
+right System Settings pane. Screen Recording only takes effect after a restart: use the
+guide's **重新启动直控** button or the system's "Quit & Reopen". The app comes back as Host
+and continues where it left off.
 
 ## LAN vs. internet (relay)
 
