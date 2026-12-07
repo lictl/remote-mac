@@ -1,19 +1,23 @@
-# RemoteMac 中转配置示例 —— 复制为 ~/.remotemac/relay.conf(被控端与控制端各放一份,内容必须一致)
+# RemoteMac relay configuration. Copy to ~/.remotemac/relay.conf on BOTH Macs (Host and Controller).
 #
-# 何时需要它:
-#   - 不创建此文件、也不设环境变量 = 走局域网(Bonjour 自动发现,无需任何服务器)。
-#   - 外网使用时,才需要指向一台你自建的中转(部署见 server/remotemac-relay.py 与 server/remotemac-relay.service)。
+# When you need it:
+#   - Without this file (and without REMOTEMAC_RELAY), RemoteMac uses the local network
+#     (Bonjour discovery, no server needed).
+#   - To connect over the internet, point both Macs at a relay you run yourself
+#     (see server/remotemac-relay.py and server/remotemac-relay.service).
 #
-# 格式(单行,空格分隔):
-#     中转地址:端口   [配对口令]
+# Format: one line, space-separated:
+#     relay-host:port   [pairing-secret]
 #
-#   字段 1  中转地址:端口   —— 你自建中转的公网地址(须为协议 v2 的 server/remotemac-relay.py)。
-#   字段 2  配对口令(可选) —— 不填 = 用 app 内配对(被控端窗口显示口令,控制端首次连接时粘贴,存钥匙串)。
-#                            填了 = 两端都用它(覆盖 app 内口令),适合无人值守部署;须两端完全一致、
-#                            且足够长的随机串。绝不会发给中转。
+#   Field 1  relay-host:port   Public address of your relay (protocol v2, server/remotemac-relay.py).
+#   Field 2  pairing secret    Optional. Leave it out to use in-app pairing (the Host window shows
+#                              the secret; the Controller remembers it after the first connection).
+#                              If set, it overrides the in-app secret on both Macs, which suits
+#                              unattended setups. It must be identical on both Macs and long and
+#                              random. It is never sent to the relay.
 #
-# 远控码(配对码)不在此文件:被控端运行时随机生成 / 可刷新,控制端手动输入。
-# 局域网与外网都强制加密 + 认证;REMOTEMAC_SECRET 环境变量与字段 2 等效(环境变量优先)。
+# The room code is not in this file: the Host generates it (and can refresh it); you enter it on
+# the Controller. Environment variables (REMOTEMAC_RELAY, REMOTEMAC_SECRET) take precedence.
 #
-# 把下面这行替换成你自己的中转地址:
+# Replace the line below with your relay's address:
 relay.example.com:7777
