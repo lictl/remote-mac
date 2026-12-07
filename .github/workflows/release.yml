@@ -2,6 +2,8 @@ name: Release
 
 # Push a version tag (git tag v1.2.3 && git push origin v1.2.3) to build a universal,
 # Developer ID-signed, notarized and stapled RemoteMac.app and publish it as a GitHub Release.
+# The release carries remote-mac-1.2.3.dmg: the in-app updater (Sources/App/UpdateController.swift)
+# looks for exactly that name, and ignores pre-releases (tags with a suffix, e.g. v1.2.3-beta.1).
 on:
   push:
     tags: ["v*"]
@@ -119,7 +121,9 @@ jobs:
           v="${{ steps.version.outputs.version }}"
           prerelease=""
           [[ "$v" == *-* ]] && prerelease="--prerelease"
-          gh release create "$GITHUB_REF_NAME" dist/* --title "RemoteMac $v" --generate-notes $prerelease
+          # --target pins the release to the built commit instead of the default branch's name.
+          gh release create "$GITHUB_REF_NAME" dist/* --target "$GITHUB_SHA" \
+            --title "RemoteMac $v" --generate-notes $prerelease
 
       - name: Clean up
         if: always()

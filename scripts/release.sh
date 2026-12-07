@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Build, sign, notarize and staple a universal RemoteMac.app, then zip it for distribution.
+# Build, sign, notarize and staple a universal RemoteMac.app, then package it as a signed,
+# notarized and stapled DMG (the format the in-app updater installs from GitHub Releases).
 # Used by .github/workflows/release.yml and runnable locally.
 #
 # Required environment:
@@ -11,6 +12,7 @@
 #   BUILD_NUMBER      CFBundleVersion (default: 1)
 #   SIGN_IDENTITY     codesign identity (default: "Developer ID Application")
 #   TEAM_ID           Apple team ID (default: 792V9HMJW3)
+#   ASSET_PREFIX      DMG name prefix; must equal the GitHub repo name (default: remote-mac)
 #   KEYCHAIN          keychain holding the identity (CI uses a temporary one)
 #   SKIP_NOTARIZE=1   build and sign only (for a quick local check)
 set -euo pipefail
@@ -18,6 +20,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 SIGN_IDENTITY="${SIGN_IDENTITY:-Developer ID Application}"
 TEAM_ID="${TEAM_ID:-792V9HMJW3}"
+ASSET_PREFIX="${ASSET_PREFIX:-remote-mac}"
 BUILD_NUMBER="${BUILD_NUMBER:-1}"
 DERIVED="build/release"
 DIST="dist"
@@ -72,38 +75,74 @@ grep "Authority=Developer ID Application" <<<"$info"
 
 APP_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 mkdir -p "$DIST"
-ZIP="$DIST/RemoteMac-$APP_VERSION.zip"
-rm -f "$ZIP"
+# The in-app updater (mxcl/AppUpdater, see Sources/App/UpdateController.swift) only accepts a DMG
+# named <GitHub repo name>-<version>.dmg whose top level holds exactly one RemoteMac.app.
+DMG="$DIST/$ASSET_PREFIX-$APP_VERSION.dmg"
+rm -f "$DMG" "$DMG.sha256"
+
+# notarize FILE: submit to Apple's notary service, wait, and print the log on failure.
+notarize() {
+  local file="$1" result status sub_id
+  result="$(xcrun notarytool submit "$file" \
+    --key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" \
+    --wait --timeout 30m --output-format json)" || true
+  echo "$result"
+  status="$(/usr/bin/python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("status",""))' "$result" 2>/dev/null || true)"
+  sub_id="$(/usr/bin/python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("id",""))' "$result" 2>/dev/null || true)"
+  if [[ "$status" != "Accepted" ]]; then
+    if [[ -n "$sub_id" ]]; then
+      xcrun notarytool log "$sub_id" --key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" || true
+    fi
+    fail "notarization of $(basename "$file") failed: ${status:-unknown}"
+  fi
+}
+
+# make_dmg: RemoteMac.app plus an Applications link for drag-to-install, compressed read-only.
+make_dmg() {
+  local stage="$DERIVED/dmg"
+  rm -rf "$stage"
+  mkdir -p "$stage"
+  ditto "$APP" "$stage/RemoteMac.app"
+  ln -s /Applications "$stage/Applications"
+  hdiutil create -volname RemoteMac -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$DMG" >/dev/null
+  rm -rf "$stage"
+  # Sign with the exact certificate that signed the app (by SHA-1): a name like "Developer ID
+  # Application" is ambiguous on a machine that holds a renewed certificate next to the old one.
+  local cert_hash
+  codesign -d --extract-certificates="$DERIVED/cert" "$APP" 2>/dev/null
+  cert_hash="$(openssl x509 -inform DER -in "$DERIVED/cert0" -noout -fingerprint -sha1 | cut -d= -f2 | tr -d :)"
+  rm -f "$DERIVED"/cert[0-9]*
+  # shellcheck disable=SC2086  # sign_flags holds several options on purpose
+  codesign --sign "$cert_hash" $sign_flags "$DMG"
+  codesign --verify --strict --verbose=2 "$DMG"
+}
 
 if [[ "${SKIP_NOTARIZE:-}" == 1 ]]; then
-  ditto -c -k --keepParent "$APP" "$ZIP"
-  log "Built (not notarized): $ZIP"
+  make_dmg
+  log "Built (not notarized): $DMG"
   exit 0
 fi
 
-log "Submitting to Apple notary service (waits for the result)"
+log "Notarizing the app (waits for the result)"
 SUBMIT_ZIP="$DERIVED/RemoteMac-notarize.zip"
 ditto -c -k --keepParent "$APP" "$SUBMIT_ZIP"
-result="$(xcrun notarytool submit "$SUBMIT_ZIP" \
-  --key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" \
-  --wait --timeout 30m --output-format json)" || true
-echo "$result"
-status="$(/usr/bin/python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("status",""))' "$result" 2>/dev/null || true)"
-sub_id="$(/usr/bin/python3 -c 'import json,sys; print(json.loads(sys.argv[1]).get("id",""))' "$result" 2>/dev/null || true)"
-if [[ "$status" != "Accepted" ]]; then
-  if [[ -n "$sub_id" ]]; then
-    xcrun notarytool log "$sub_id" --key "$NOTARY_KEY_PATH" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" || true
-  fi
-  fail "notarization status: ${status:-unknown}"
-fi
+notarize "$SUBMIT_ZIP"
 
-log "Stapling the notarization ticket"
+log "Stapling the notarization ticket to the app"
 xcrun stapler staple "$APP"
 xcrun stapler validate "$APP"
 spctl --assess --type execute --verbose=2 "$APP" 2>&1 | tee /dev/stderr | grep -q "source=Notarized Developer ID" \
   || fail "Gatekeeper does not accept the app as notarized"
 
-ditto -c -k --keepParent "$APP" "$ZIP"
-( cd "$DIST" && shasum -a 256 "$(basename "$ZIP")" > "$(basename "$ZIP").sha256" )
-log "Done: $ZIP"
-cat "$ZIP.sha256"
+log "Building and notarizing the DMG"
+make_dmg
+notarize "$DMG"
+xcrun stapler staple "$DMG"
+xcrun stapler validate "$DMG"
+dmg_assessment="$(spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG" 2>&1 || true)"
+echo "$dmg_assessment"
+grep -q "source=Notarized Developer ID" <<<"$dmg_assessment" || fail "Gatekeeper does not accept the DMG as notarized"
+
+( cd "$DIST" && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256" )
+log "Done: $DMG"
+cat "$DMG.sha256"

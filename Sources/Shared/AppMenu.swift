@@ -14,6 +14,10 @@ enum AppMenu {
         let appItem = NSMenuItem()
         mainMenu.addItem(appItem)
         let appMenu = NSMenu()
+        let update = appMenu.addItem(withTitle: String(localized: "Check for Updates…"),
+                                     action: #selector(UpdateController.checkForUpdates(_:)), keyEquivalent: "")
+        update.target = MainActor.assumeIsolated { UpdateController.shared }   // 由 main.swift 在主线程调用
+        appMenu.addItem(NSMenuItem.separator())
         appMenu.addItem(withTitle: String(localized: "Hide \(appName)"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthers = appMenu.addItem(withTitle: String(localized: "Hide Others"), action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
         hideOthers.keyEquivalentModifierMask = [.command, .option]

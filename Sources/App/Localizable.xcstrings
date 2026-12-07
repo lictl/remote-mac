@@ -100,6 +100,17 @@
         }
       }
     },
+    "Check for Updates…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "检查更新…"
+          }
+        }
+      }
+    },
     "Choose a Host on your network": {
       "extractionState": "manual",
       "localizations": {
@@ -276,6 +287,39 @@
         }
       }
     },
+    "Couldn’t check for updates": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法检查更新"
+          }
+        }
+      }
+    },
+    "Couldn’t download the update": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法下载更新"
+          }
+        }
+      }
+    },
+    "Couldn’t install the update": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法安装更新"
+          }
+        }
+      }
+    },
     "Cut": {
       "extractionState": "manual",
       "localizations": {
@@ -415,6 +459,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "被控端"
+          }
+        }
+      }
+    },
+    "Install and Relaunch": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安装并重新打开"
           }
         }
       }
@@ -738,6 +793,28 @@
         }
       }
     },
+    "RemoteMac %@ is available": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RemoteMac %@ 已发布"
+          }
+        }
+      }
+    },
+    "RemoteMac is up to date": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RemoteMac 已是最新版本"
+          }
+        }
+      }
+    },
     "RemoteMac needs these permissions. Click “Grant…” to open each System Settings pane and turn RemoteMac on.": {
       "extractionState": "manual",
       "localizations": {
@@ -932,6 +1009,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "配对口令(见被控端窗口,首次填入后自动记住)"
+          }
+        }
+      }
+    },
+    "Skip This Version": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跳过此版本"
           }
         }
       }
@@ -1222,6 +1310,17 @@
         }
       }
     },
+    "Version %@ is the newest version.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 是目前的最新版本。"
+          }
+        }
+      }
+    },
     "Window": {
       "extractionState": "manual",
       "localizations": {
@@ -1251,6 +1350,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "配对口令不正确。请核对被控端窗口上显示的配对口令。"
+          }
+        }
+      }
+    },
+    "You have %@. RemoteMac will download the update, then quit and reopen. A Host stops sharing this screen until it reopens.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前版本为 %@。RemoteMac 会下载更新,然后退出并重新打开。被控端在重新打开前会暂停共享屏幕。"
           }
         }
       }
