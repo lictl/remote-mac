@@ -11,6 +11,15 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     private var connectWindow: NSWindow!
     private var captionLabel: NSTextField!
     private var codeField: NSTextField!
+    /// 局域网:发现到的被控端列表(取代远控码输入框的位置)。
+    private var hostPopup: NSPopUpButton!
+    private let hostBrowser = HostBrowser()
+    private var discoveredHosts: [DiscoveredHost] = []
+    /// 当前选中的被控端 ID(列表刷新时据此保持选择);记住上次连过的,下次预选。
+    private var selectedHostID: String?
+    private static let lastHostKey = "zhikong.lastHostID"
+    /// 本次连接的被控端 ID(认证成功后按它存口令)。nil = 外网。
+    private var attemptHostID: String?
     /// 配对口令输入(被控端窗口上显示;连上成功后存钥匙串,下次自动预填)。
     private var secretField: NSTextField!
     private var secretCaption: NSTextField!
@@ -115,6 +124,12 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         codeField.delegate = self   // 回车连接靠 delegate(只在真按回车时触发,不会启动时自动连)
         content.addSubview(codeField)
 
+        hostPopup = NSPopUpButton(frame: .zero, pullsDown: false)
+        hostPopup.target = self
+        hostPopup.action = #selector(hostSelectionChanged)
+        hostPopup.isHidden = true
+        content.addSubview(hostPopup)
+
         connectButton = NSButton(title: "连接", target: self, action: #selector(connectTapped))
         connectButton.bezelStyle = .rounded
         content.addSubview(connectButton)
@@ -174,6 +189,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         let rowY = backY - gapBackRow - rowH
         let fieldW = w - padX - btnW - 8 - padX
         codeField.frame = NSRect(x: padX, y: rowY, width: fieldW, height: rowH)
+        hostPopup.frame = NSRect(x: padX - 2, y: rowY, width: fieldW + 4, height: rowH)
         connectButton.frame = NSRect(x: w - padX - btnW, y: rowY, width: btnW, height: rowH)
         let capY = rowY - gapRowCap - capH
         captionLabel.frame = NSRect(x: padX, y: capY, width: fieldW, height: capH)
@@ -244,6 +260,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             return
         }
         attemptSecret = secret
+        attemptHostID = nil
         let keys = PairingKeys(secret: secret)
         if let base = relayConfigBase {   // 外网
             let code = RoomCode.normalize(codeField.stringValue)   // 去空格 + 转大写,避免大小写不匹配
@@ -253,12 +270,70 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             beginConnecting()
             conn.reconnect(to: base.with(room: code), keys: keys)   // 首次连接/换房间统一走 reconnect
             startFeedbackTimer()
-        } else {                          // 局域网
+        } else {                          // 局域网:只连用户选中的那一台
+            guard let host = selectedHost else {
+                showConnectError("还没有发现局域网里的被控端。请确认对方已打开「直控」选『被控端』,且在同一网络。")
+                return
+            }
+            attemptHostID = host.id
+            UserDefaults.standard.set(host.id, forKey: Self.lastHostKey)
             beginConnecting()
-            conn.start(keys: keys)
+            conn.connect(to: host.endpoint, keys: keys)
         }
         // 注意:此处**不**直接 openSession()。会话窗只在**认证成功**(onSessionReady)或收到首帧后才开;
         // 失败则 connectTimedOut() / onAuthFailed 留在小窗报错。
+    }
+
+    // MARK: - 局域网被控端列表
+
+    private var selectedHost: DiscoveredHost? {
+        discoveredHosts.first { $0.id == selectedHostID }
+    }
+
+    /// 列表变化(主线程):重建菜单,尽量保持当前选择;否则预选上次连过的;否则第一台。
+    private func hostsChanged(_ hosts: [DiscoveredHost]) {
+        discoveredHosts = hosts
+        hostPopup.removeAllItems()
+        guard !hosts.isEmpty else {
+            hostPopup.addItem(withTitle: "正在搜索局域网被控端…")
+            hostPopup.isEnabled = false
+            return
+        }
+        hostPopup.isEnabled = !connecting
+        for host in hosts {
+            let paired = Self.storedSecret(forHost: host.id, fallback: false) != nil
+            hostPopup.addItem(withTitle: paired ? "\(host.name)  ✓ 已配对" : host.name)
+        }
+        let preferred = [selectedHostID, UserDefaults.standard.string(forKey: Self.lastHostKey)]
+            .compactMap { $0 }.first { id in hosts.contains { $0.id == id } } ?? hosts[0].id
+        let index = hosts.firstIndex { $0.id == preferred } ?? 0
+        hostPopup.selectItem(at: index)
+        selectHost(hosts[index].id)
+    }
+
+    @objc private func hostSelectionChanged() {
+        let index = hostPopup.indexOfSelectedItem
+        guard discoveredHosts.indices.contains(index) else { return }
+        selectHost(discoveredHosts[index].id)
+    }
+
+    /// 选中某台被控端;选择**变化**时预填它的配对口令(没存过就清空,免得拿别台的口令去试)。
+    private func selectHost(_ id: String) {
+        guard id != selectedHostID else { return }
+        selectedHostID = id
+        guard !secretFromConfig else { return }
+        secretField.stringValue = Self.storedSecret(forHost: id, fallback: true) ?? ""
+        if let host = selectedHost {
+            secretCaption.stringValue = secretField.stringValue.isEmpty
+                ? "填入「\(host.name)」窗口上显示的配对口令"
+                : "配对口令(已记住「\(host.name)」的口令)"
+        }
+    }
+
+    /// 某台被控端已存的口令。`fallback`:没有按被控端存过时,回落到旧版本存的单一条目(升级迁移)。
+    private static func storedSecret(forHost id: String, fallback: Bool) -> String? {
+        if let s = try? PairingStore.load(.client(forHost: id)) { return s }
+        return fallback ? (try? PairingStore.load(.client)) : nil
     }
 
     /// 配置口令优先;否则用输入框(规范化后非空才算)。
@@ -296,7 +371,8 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         controlView.clear()
         connectButton.isEnabled = true       // 连接中保持可点 → 充当「取消」
         connectButton.title = "取消"
-        setConnectStatus(relayConfigBase != nil ? "正在连接…" : "正在搜索局域网被控 Mac…")
+        hostPopup.isEnabled = false   // 连接中不可换被控端
+        setConnectStatus(relayConfigBase != nil ? "正在连接…" : "正在连接「\(selectedHost?.name ?? "被控端")」…")
         connectTimeoutTimer?.invalidate()
         connectTimeoutTimer = Timer.scheduledTimer(withTimeInterval: ClientController.connectTimeout, repeats: false) { [weak self] _ in
             self?.connectTimedOut()
@@ -308,9 +384,10 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         guard connecting else { return }
         let reason: String
         if relayConfigBase == nil {
+            let name = selectedHost?.name ?? "被控端"
             reason = sawTransportReady
-                ? "已连上被控端,但配对验证没有完成。请确认被控端在运行且勾选了『允许远程控制』。"
-                : "未发现局域网被控端。请确认对方已打开「直控」选『被控端』，且在同一网络。"
+                ? "已连上「\(name)」,但配对验证没有完成。请确认它在运行且勾选了『允许远程控制』。"
+                : "连不上「\(name)」。请确认它仍在运行、且与本机在同一网络。"
         } else if sawPeerPresence {
             reason = peerOnline
                 ? "被控端在线,但配对验证没有完成(网络太差?)。请重试。"
@@ -344,6 +421,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     /// 退出"连接中"状态(成功开会话或失败都调):复位按钮、停超时计时。
     private func endConnecting() {
         connecting = false
+        hostPopup.isEnabled = !discoveredHosts.isEmpty
         connectTimeoutTimer?.invalidate(); connectTimeoutTimer = nil
         connectButton.isEnabled = true
         connectButton.title = "连接"
@@ -478,8 +556,11 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         conn.onSessionReady = { [weak self] in
             self?.onMainIfCurrent {
                 guard let self else { return }
-                if !self.secretFromConfig, let secret = self.attemptSecret, (try? PairingStore.load(.client)) != secret {
-                    PairingStore.save(secret, .client)
+                if !self.secretFromConfig, let secret = self.attemptSecret {
+                    // 局域网按被控端 ID 存(多台被控端各记各的);外网存单一条目。
+                    let account: PairingStore.Account = self.attemptHostID.map { .client(forHost: $0) } ?? .client
+                    if (try? PairingStore.load(account)) != secret { PairingStore.save(secret, account) }
+                    if self.relayConfigBase == nil { self.hostsChanged(self.discoveredHosts) }   // 刷新"已配对"标记
                 }
                 self.peerOnline = true
                 self.openSession()
@@ -613,11 +694,13 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             codeField.stringValue = relay.room.isEmpty ? lastUsed : relay.room
         } else {
             relayConfigBase = nil
-            captionLabel.stringValue = "局域网模式(加密) · 无需远控码"
-            codeField.stringValue = ""
-            codeField.placeholderString = "—"
+            captionLabel.stringValue = "选择局域网里的被控端(加密连接)"
+            codeField.isHidden = true
             codeField.isEnabled = false
-            setConnectStatus("点「连接」自动发现同网被控 Mac")
+            hostPopup.isHidden = false
+            hostsChanged([])
+            hostBrowser.onChange = { [weak self] hosts in self?.hostsChanged(hosts) }
+            hostBrowser.start()
         }
     }
 
@@ -650,6 +733,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         feedbackTimer?.invalidate()
         connectTimeoutTimer?.invalidate()
         peerLostTimer?.invalidate()
+        hostBrowser.stop()
         conn.stop()
     }
     /// 控制端非常驻:关连接窗口=退出 app(关会话窗口只是回连接窗口,见 windowWillClose)。

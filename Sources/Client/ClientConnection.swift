@@ -1,7 +1,8 @@
 import Network
 import Foundation
 
-/// Client 端连接(局域网 Bonjour 发现直连 / 外网连中转),承载协议 v2(见 SecureChannel.swift)。
+/// Client 端连接(局域网直连用户选定的被控端 / 外网连中转),承载协议 v2(见 SecureChannel.swift)。
+/// 局域网上"有哪些被控端"由 `HostBrowser` 负责,这里只连指定的那一台(不再挨个试探别的被控端)。
 ///
 /// 握手时机:局域网在 TCP 就绪后立即发 HELLO;外网在中转报"被控端在线"后发(之前对端不在,发了也被丢)。
 /// 未在时限内完成握手会换新 nonce 重试(中转慢链路可能丢掉 CHALLENGE)。只有握手成功后才收发数据。
@@ -24,16 +25,12 @@ final class ClientConnection {
 
     // 以下状态只在内部串行队列读写(session 除外,见下)。
     private let queue = DispatchQueue(label: "com.zhikong.client.conn")
-    private var browser: NWBrowser?
     private var framer = StreamFramer()
     private var relayConfig: RelayConfig?
     private var keys: PairingKeys?
     private var handshake: ClientHandshake?
     private var peerPresent = false
     private static let handshakeRetry: TimeInterval = 3
-    /// 局域网:当前连的被控端,以及本轮已因口令不符排除的被控端(同网可能有多台被控端)。
-    private var lanEndpoint: NWEndpoint?
-    private var rejectedEndpoints: Set<NWEndpoint> = []
 
     // MARK: - 尝试代号(防迟到回调)
     //
@@ -73,24 +70,19 @@ final class ClientConnection {
 
     // MARK: - 启停
 
-    /// 局域网:Bonjour 发现首个被控端即连接。
-    func start(keys: PairingKeys) {
+    /// 局域网:直连用户在列表里选的那台被控端。
+    func connect(to endpoint: NWEndpoint, keys: PairingKeys) {
         let epoch = bumpEpoch()
         queue.async { [weak self] in
             guard let self else { return }
             self.callbackEpoch = epoch
             self.keys = keys
             self.relayConfig = nil
-            self.rejectedEndpoints = []
-            self.browser?.cancel()
-            let browser = NWBrowser(for: .bonjour(type: "_zhikong._tcp", domain: nil), using: .init())
-            browser.browseResultsChangedHandler = { [weak self] _, _ in
-                guard let self, self.connection == nil else { return }
-                self.connectToNextLANHost()
-            }
-            browser.start(queue: self.queue)
-            self.browser = browser
-            self.onStateChange?("正在搜索被控 Mac…")
+            let old = self.connection
+            self.resetLinkState()
+            old?.cancel()
+            self.onStateChange?("正在连接…")
+            self.connectLAN(to: endpoint)
         }
     }
 
@@ -120,8 +112,6 @@ final class ClientConnection {
             let old = self.connection
             self.resetLinkState()
             old?.cancel()
-            self.browser?.cancel()
-            self.browser = nil
         }
     }
 
@@ -130,7 +120,6 @@ final class ClientConnection {
         session = nil
         handshake = nil
         peerPresent = false
-        lanEndpoint = nil
         framer = StreamFramer()
     }
 
@@ -167,17 +156,7 @@ final class ClientConnection {
         conn.start(queue: queue)
     }
 
-    /// 连 Bonjour 结果里第一个还没因口令不符被排除的被控端;都排除了 → 认证失败。
-    private func connectToNextLANHost() {
-        guard keys != nil, let results = browser?.browseResults else { return }
-        if let next = results.first(where: { !rejectedEndpoints.contains($0.endpoint) }) {
-            connect(to: next.endpoint)
-        } else if !rejectedEndpoints.isEmpty {
-            fail("配对口令不正确。请核对被控端窗口上显示的配对口令。")
-        }
-    }
-
-    private func connect(to endpoint: NWEndpoint) {
+    private func connectLAN(to endpoint: NWEndpoint) {
         let tcp = NWProtocolTCP.Options()
         tcp.noDelay = true
         let conn = NWConnection(to: endpoint, using: NWParameters(tls: nil, tcp: tcp))
@@ -198,7 +177,6 @@ final class ClientConnection {
             }
         }
         resetLinkState()
-        lanEndpoint = endpoint
         connection = conn
         conn.start(queue: queue)
     }
@@ -272,7 +250,7 @@ final class ClientConnection {
                 onStateChange?("已连接")
                 onSessionReady?()
             case .wrongSecret:
-                wrongSecret()
+                fail("配对口令不正确。请核对被控端窗口上显示的配对口令。")
             case .stale, .malformed:
                 break
             }
@@ -283,19 +261,6 @@ final class ClientConnection {
         }
     }
 
-    /// 被控端的 MAC 验不过。局域网:排除这台、试同网其它被控端;外网:就是口令不符。
-    private func wrongSecret() {
-        guard relayConfig == nil, let endpoint = lanEndpoint else {
-            fail("配对口令不正确。请核对被控端窗口上显示的配对口令。")
-            return
-        }
-        rejectedEndpoints.insert(endpoint)
-        let old = connection
-        resetLinkState()
-        old?.cancel()
-        connectToNextLANHost()
-    }
-
     /// 认证失败:停掉重连循环并断开(口令不对,重连也没用),通知上层。
     private func fail(_ reason: String) {
         relayConfig = nil
@@ -303,8 +268,6 @@ final class ClientConnection {
         let old = connection
         resetLinkState()
         old?.cancel()
-        browser?.cancel()
-        browser = nil
         onAuthFailed?(reason)
     }
 

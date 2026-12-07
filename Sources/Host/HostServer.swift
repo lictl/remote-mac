@@ -78,7 +78,7 @@ final class HostServer {
     // MARK: - 启停
 
     /// 局域网:Bonjour 广播 `_zhikong._tcp` 并接受连接。线程安全(工作体在内部队列)。
-    func start(serviceName: String = "ZhiKong-Studio", keys: PairingKeys) {
+    func start(serviceName: String = HostIdentity.displayName, hostID: String = HostIdentity.id, keys: PairingKeys) {
         queue.async { [weak self] in
             guard let self else { return }
             self.keys = keys
@@ -88,7 +88,8 @@ final class HostServer {
                 NSLog("[直控] HostServer 启动失败:无法创建 NWListener")
                 return
             }
-            listener.service = NWListener.Service(name: serviceName, type: "_zhikong._tcp")
+            listener.service = NWListener.Service(name: serviceName, type: LANService.type, domain: nil,
+                                                  txtRecord: LANService.txtRecord(hostID: hostID))
             listener.newConnectionHandler = { [weak self] conn in self?.acceptLAN(conn) }
             listener.start(queue: self.queue)
             self.listener = listener

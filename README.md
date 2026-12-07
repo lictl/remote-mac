@@ -43,8 +43,10 @@ VideoToolbox (HEVC), and Network.framework — no third-party SDKs.
   too long in flight (Wi-Fi or relay queueing), the Host skips *encoding* new frames instead of
   piling them into the send buffer, so latency doesn't build up during fast motion such as
   dragging a window. The Host logs the measured video round trip every 5 s (`[直控][时延]`).
-- **LAN with no server** — Bonjour auto-discovery. Paste the Host's pairing secret into the
-  Controller once; it is remembered in the Keychain.
+- **LAN with no server** — each Host advertises itself over Bonjour under its Mac's name. The
+  Controller lists every Host it finds. Pick one and paste that Host's pairing secret once; the
+  Controller remembers it per Host in the Keychain, and paired Hosts show "✓ 已配对". It only
+  connects to the Host you picked.
 - **Internet via your own relay** — a tiny Python relay (`server/`) you host; the app ships
   with **no built-in relay address** (you point it at yours).
 - **Always-on, authenticated end-to-end encryption** — a mutual challenge-response handshake per
@@ -74,7 +76,7 @@ VideoToolbox (HEVC), and Network.framework — no third-party SDKs.
   so the Host doesn't accelerate it a second time. Mouse-wheel scrolling is sent in lines.
   Held keys and mouse buttons are released when a session ends or the Controller window loses
   focus, so nothing stays stuck on the Host.
-- **~108 unit tests** covering the handshake/crypto, framing, codecs, layout, and config parsing,
+- **~109 unit tests** covering the handshake/crypto, framing, codecs, layout, and config parsing,
   plus opt-in socket-level integration tests (see [Tests](#tests)).
 
 ## Screenshots
@@ -151,7 +153,8 @@ and continues where it left off.
 - **Pairing (both modes):** the Host window shows a **配对口令** (pairing secret). On first
   connect, paste it into the Controller's connect window; after a successful connection it is
   saved in the Controller's Keychain. Click **重新生成** on the Host to revoke all Controllers.
-- **LAN:** no server. Both Macs on the same network discover each other via Bonjour.
+- **LAN:** no server. The Controller's connect window lists the Hosts on the network by Mac name.
+  Secrets are remembered per Host name, so renaming a Host Mac means pasting its secret once more.
 - **Internet:** run the relay on a server both machines can reach, then point the app at it.
   The relay must be the current `server/zkrelay.py` (protocol v2); older relays reject v2 apps.
 

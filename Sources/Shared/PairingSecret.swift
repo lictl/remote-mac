@@ -34,9 +34,14 @@ enum PairingSecret {
 
 /// 极简钥匙串封装(登录钥匙串里的通用密码项)。被控端与控制端各用一个 account,同一台 Mac 两种角色互不干扰。
 enum PairingStore {
-    enum Account: String {
-        case host = "host"      // 被控端自己生成的口令
-        case client = "client"  // 控制端记住的(被控端的)口令
+    struct Account: Equatable {
+        let rawValue: String
+        /// 被控端自己生成的口令。
+        static let host = Account(rawValue: "host")
+        /// 控制端记住的口令(外网;也是旧版本局域网用的单一条目,作为按被控端存储前的回落)。
+        static let client = Account(rawValue: "client")
+        /// 控制端为某台局域网被控端(按其 Bonjour 服务名)记住的口令。
+        static func client(forHost hostID: String) -> Account { Account(rawValue: "client.host.\(hostID)") }
     }
 
     private static let service = "com.zhikong.pairing"

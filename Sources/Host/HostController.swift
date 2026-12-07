@@ -346,9 +346,9 @@ final class HostController: NSObject {
             captionLabel.stringValue = "远控码"
             codeLabel.stringValue = currentRoom
         } else {
-            captionLabel.stringValue = "局域网模式 · 已加密"
+            captionLabel.stringValue = "局域网 · 已加密 · 控制端列表中的名字"
             codeLabel.font = .systemFont(ofSize: 17, weight: .medium)
-            codeLabel.stringValue = "控制端自动发现"
+            codeLabel.stringValue = HostIdentity.displayName   // 控制端列表里显示的就是这个名字
             refreshButton.isHidden = true   // 局域网无远控码,藏刷新
             copyHint.isHidden = true        // 无码可复制
         }

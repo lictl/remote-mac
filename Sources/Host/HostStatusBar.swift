@@ -93,7 +93,7 @@ final class HostStatusBar: NSObject, NSMenuDelegate {
         if let code = s.roomCode {
             add("远控码  \(code)", actions.copyRoomCode, tip: "点击复制")
         } else {
-            addInfo("局域网模式(控制端自动发现)")
+            addInfo("局域网 · \(HostIdentity.displayName)")
         }
         if s.canCopySecret { add("复制配对口令", actions.copySecret) }
 

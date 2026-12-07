@@ -27,6 +27,25 @@ final class NetworkIntegrationTests: XCTestCase {
         host = HostServer(); client = ClientConnection()
     }
 
+    private var browsers: [HostBrowser] = []
+
+    /// 用真实的 HostBrowser 等到名为 `name` 的被控端出现。
+    private func discover(_ name: String, timeout: TimeInterval = 10) throws -> DiscoveredHost {
+        let browser = HostBrowser()
+        browsers.append(browser)
+        var found: DiscoveredHost?
+        let seen = expectation(description: "discover \(name)")
+        browser.onChange = { hosts in
+            if found == nil, let h = hosts.first(where: { $0.name == name }) { found = h; seen.fulfill() }
+        }
+        browser.start()
+        wait(for: [seen], timeout: timeout)
+        browser.stop()
+        return try XCTUnwrap(found)
+    }
+
+    private func uniqueName() -> String { "ZhiKong-Test-\(UUID().uuidString.prefix(6))" }
+
     // MARK: - 局域网
 
     func test_lan_authenticatedSession_carriesInputBothWays() throws {
@@ -38,8 +57,11 @@ final class NetworkIntegrationTests: XCTestCase {
         host.onInputEvent = { e in if e == .key(keyCode: 0, down: true, modifiers: 0) { gotInput.fulfill() } }
         client.onSessionReady = { ready.fulfill() }
         client.onClipboard = { if $0 == "来自被控端" { gotClip.fulfill() } }
-        host.start(serviceName: "ZhiKong-Test-\(UUID().uuidString.prefix(6))", keys: PairingKeys(secret: secret))
-        client.start(keys: PairingKeys(secret: secret))
+        let name = uniqueName(), hostID = UUID().uuidString
+        host.start(serviceName: name, hostID: hostID, keys: PairingKeys(secret: secret))
+        let found = try discover(name)
+        XCTAssertEqual(found.name, name)   // 列表里显示的就是被控端广播的名字
+        client.connect(to: found.endpoint, keys: PairingKeys(secret: secret))
         wait(for: [started, ready], timeout: 10)
         client.send(.key(keyCode: 0, down: true, modifiers: 0))
         host.sendClipboard("来自被控端")
@@ -69,8 +91,9 @@ final class NetworkIntegrationTests: XCTestCase {
         host.onInputEvent = { _ in XCTFail("未认证不应注入") }
         client.onAuthFailed = { _ in failed.fulfill() }
         client.onSessionReady = { XCTFail("不应认证成功") }
-        host.start(serviceName: "ZhiKong-Test-\(UUID().uuidString.prefix(6))", keys: PairingKeys(secret: secret))
-        client.start(keys: PairingKeys(secret: "wrong"))
+        let name = uniqueName()
+        host.start(serviceName: name, keys: PairingKeys(secret: secret))
+        client.connect(to: try discover(name).endpoint, keys: PairingKeys(secret: "wrong"))
         wait(for: [failed], timeout: 10)
         client.send(.key(keyCode: 0, down: true, modifiers: 0))   // 没有会话 → 必须被丢弃
         Thread.sleep(forTimeInterval: 0.5)
@@ -82,8 +105,9 @@ final class NetworkIntegrationTests: XCTestCase {
         makePair()
         let started = expectation(description: "session")
         host.onSessionStarted = { started.fulfill() }
-        host.start(serviceName: "ZhiKong-Test-\(UUID().uuidString.prefix(6))", keys: PairingKeys(secret: secret))
-        client.start(keys: PairingKeys(secret: secret))
+        let name = uniqueName()
+        host.start(serviceName: name, keys: PairingKeys(secret: secret))
+        client.connect(to: try discover(name).endpoint, keys: PairingKeys(secret: secret))
         wait(for: [started], timeout: 10)
         host.onSessionStarted = { XCTFail("陌生人不应建立会话") }
         host.onSessionEnded = { XCTFail("陌生人不应顶掉现有会话") }
@@ -118,6 +142,28 @@ final class NetworkIntegrationTests: XCTestCase {
         client.send(.mouseButton(button: 0, down: false))
         wait(for: [stillWorks], timeout: 5)
         host.onSessionEnded = nil
+    }
+
+    /// 同网两台被控端(各自的口令):控制端选哪台就只连哪台;另一台不会收到任何认证尝试。
+    func test_lan_twoHosts_connectsOnlyToChosenOne() throws {
+        try requireLAN()
+        let other = HostServer()
+        defer { other.stop() }
+        makePair()
+        let secretB = PairingSecret.generate()
+        let nameA = uniqueName(), nameB = uniqueName()
+        other.onSessionStarted = { XCTFail("未选中的被控端不应建立会话") }
+        other.onAuthFailed = { XCTFail("未选中的被控端不应收到认证尝试") }
+        other.start(serviceName: nameA, hostID: UUID().uuidString, keys: PairingKeys(secret: secret))
+        let started = expectation(description: "chosen host session")
+        host.onSessionStarted = { started.fulfill() }
+        host.start(serviceName: nameB, hostID: UUID().uuidString, keys: PairingKeys(secret: secretB))
+
+        let a = try discover(nameA), b = try discover(nameB)
+        XCTAssertNotEqual(a.id, b.id)
+        client.connect(to: b.endpoint, keys: PairingKeys(secret: secretB))
+        wait(for: [started], timeout: 10)
+        Thread.sleep(forTimeInterval: 0.5)
     }
 
     // MARK: - 外网中转

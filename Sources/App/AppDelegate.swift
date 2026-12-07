@@ -123,8 +123,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 被控端在菜单栏常驻:再次打开 app(Finder/启动台/Spotlight)= 唤出被控端窗口。
         if let host {
             host.showWindow()
-        } else if !flag, client == nil {
-            roleWindow.makeKeyAndOrderFront(nil)
+        } else if !flag, client == nil, !AppDelegate.isRunningUnitTests {
+            showRolePicker()   // 角色选择窗可能从未建过(如以被控端启动后又被系统重开)
         }
         return true
     }
