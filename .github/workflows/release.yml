@@ -4,6 +4,7 @@ name: Release
 # Developer ID-signed, notarized and stapled RemoteMac.app and publish it as a GitHub Release.
 # The release carries remote-mac-1.2.3.dmg: the in-app updater (Sources/App/UpdateController.swift)
 # looks for exactly that name, and ignores pre-releases (tags with a suffix, e.g. v1.2.3-beta.1).
+# The description is generated from the commit subjects since the previous release (cliff.toml).
 on:
   push:
     tags: ["v*"]
@@ -29,6 +30,8 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # all history and tags: the release notes cover the commits since the last release
 
       # (runner.temp isn't available in job-level env, so set KEYCHAIN here.)
       - name: Prepare
@@ -50,8 +53,18 @@ jobs:
           sw_vers
           xcodebuild -version
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Install XcodeGen and git-cliff
+        run: brew install xcodegen git-cliff
+
+      # From the commit subjects since the previous release (cliff.toml). A manual run has no
+      # tag yet, so it previews the notes for HEAD; either way they land in the run summary.
+      - name: Release notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          scripts/release-notes.sh "v$VERSION" HEAD > "$RUNNER_TEMP/release-notes.md"
+          { echo "## Release notes for v$VERSION"; echo; cat "$RUNNER_TEMP/release-notes.md"; } >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/release-notes.md"
 
       - name: Unit tests
         run: |
@@ -123,7 +136,7 @@ jobs:
           [[ "$v" == *-* ]] && prerelease="--prerelease"
           # --target pins the release to the built commit instead of the default branch's name.
           gh release create "$GITHUB_REF_NAME" dist/* --target "$GITHUB_SHA" \
-            --title "RemoteMac $v" --generate-notes $prerelease
+            --title "RemoteMac $v" --notes-file "$RUNNER_TEMP/release-notes.md" $prerelease
 
       - name: Clean up
         if: always()
