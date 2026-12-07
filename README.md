@@ -160,10 +160,19 @@ environment variables. The workflow needs these repository secrets:
 | `MACOS_CERT_P12` / `MACOS_CERT_PASSWORD` | Developer ID Application certificate + key (base64 `.p12`) and its password |
 | `NOTARY_KEY_P8` / `NOTARY_KEY_ID` / `NOTARY_ISSUER_ID` | App Store Connect API key (base64 `.p8`), key ID, issuer ID |
 
-The workflow warns when the certificate has fewer than 90 days left. To create or renew it, run
-`scripts/developer-id.sh csr`, upload the request in the Apple Developer portal (Account Holder
-only), then run `scripts/developer-id.sh install <downloaded .cer>`. Builds that are already
-notarized keep working after the certificate expires.
+The workflow warns when the certificate has fewer than 90 days left. Apple currently issues
+Developer ID certificates for about a year, so expect to renew annually. Run
+`scripts/developer-id.sh status` to list the team's certificates and their expiry dates. To renew:
+
+- **Automated:** `ASC_INDIVIDUAL=1 ASC_KEY_ID=… scripts/developer-id.sh renew`. It creates a key
+  and CSR, submits the CSR through the App Store Connect API (fastlane), downloads the certificate,
+  and imports it and updates the CI secrets. Apple lets only the **Account Holder** create
+  Developer ID certificates, so this needs the Account Holder's *individual* API key; a team
+  key is refused.
+- **Manual:** `scripts/developer-id.sh csr`, upload the request in the Apple Developer portal,
+  then `scripts/developer-id.sh install <downloaded .cer>`.
+
+Builds that are already notarized keep working after the certificate expires.
 
 Launch the app and pick a role, or skip the picker with an env var:
 

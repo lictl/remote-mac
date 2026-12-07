@@ -22,3 +22,8 @@ relay.conf
 
 # Release output (scripts/release.sh)
 dist/
+
+# fastlane run artifacts
+fastlane/report.xml
+fastlane/README.md
+fastlane/test_output/

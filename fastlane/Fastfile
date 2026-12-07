@@ -1,0 +1,47 @@
+# fastlane is used only as an App Store Connect API client for the Developer ID certificate.
+# Driven by scripts/developer-id.sh (status / renew); not meant to be run on its own.
+#
+# Auth: App Store Connect API key from ASC_KEY_ID + ASC_KEY_PATH, plus ASC_ISSUER_ID for a team key.
+# With ASC_INDIVIDUAL=1 (no issuer) the key is an *individual* key and acts as its user.
+#
+# Apple only lets the Account Holder create Developer ID certificates. A team key is refused
+# ("This operation can only be performed by the Account Holder", verified 2026-12-07), so
+# `developer_id_create` needs the Account Holder's individual key. Listing works with a team key.
+
+default_platform(:mac)
+
+def asc_token!
+  individual = ENV["ASC_INDIVIDUAL"] == "1"
+  required = individual ? %w[ASC_KEY_ID ASC_KEY_PATH] : %w[ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_PATH]
+  required.each { |name| UI.user_error!("#{name} is not set") if ENV[name].to_s.empty? }
+  Spaceship::ConnectAPI.token = Spaceship::ConnectAPI::Token.create(
+    key_id: ENV["ASC_KEY_ID"], issuer_id: (individual ? nil : ENV["ASC_ISSUER_ID"]), filepath: ENV["ASC_KEY_PATH"]
+  )
+end
+
+platform :mac do
+  desc "List the team's Developer ID Application certificates (read-only)"
+  lane :developer_id_status do
+    asc_token!
+    certs = Spaceship::ConnectAPI::Certificate.all.select do |c|
+      c.certificate_type.to_s.start_with?("DEVELOPER_ID_APPLICATION")
+    end
+    UI.user_error!("No Developer ID Application certificates found") if certs.empty?
+    certs.sort_by(&:expiration_date).each do |c|
+      UI.message("DEVID #{c.certificate_type} serial=#{c.serial_number} expires=#{c.expiration_date}")
+    end
+  end
+
+  desc "Submit a CSR and download the issued Developer ID Application (G2) certificate"
+  lane :developer_id_create do |options|
+    csr_path = options[:csr] or UI.user_error!("csr:<path> is required")
+    out_path = options[:out] or UI.user_error!("out:<path> is required")
+    asc_token!
+    cert = Spaceship::ConnectAPI::Certificate.create(
+      certificate_type: Spaceship::ConnectAPI::Certificate::CertificateType::DEVELOPER_ID_APPLICATION_G2,
+      csr_content: File.read(csr_path)
+    )
+    File.binwrite(out_path, Base64.decode64(cert.certificate_content))
+    UI.success("DEVID created serial=#{cert.serial_number} expires=#{cert.expiration_date} -> #{out_path}")
+  end
+end
