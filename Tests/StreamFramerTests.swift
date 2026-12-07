@@ -6,9 +6,9 @@ final class StreamFramerTests: XCTestCase {
         let payload = Data([10, 20, 30, 40, 50])
         let framed = StreamFramer.frame(payload)
         var framer = StreamFramer()
-        let a = framer.append(framed.prefix(3))       // 不足一帧
+        let a = framer.append(framed.prefix(3))       // less than one frame
         XCTAssertTrue(a.isEmpty)
-        let b = framer.append(framed.suffix(from: 3)) // 补齐
+        let b = framer.append(framed.suffix(from: 3)) // completes it
         XCTAssertEqual(b, [payload])
     }
 
@@ -24,7 +24,7 @@ final class StreamFramerTests: XCTestCase {
         XCTAssertEqual(framer.append(StreamFramer.frame(Data())), [Data()])
     }
 
-    /// 帧长超上限(如恶意/损坏的 0xFFFFFFFF 前缀)→ 标记 poisoned、不囤积字节、后续输入全部丢弃。
+    /// Frame length over the cap (e.g. a malicious/corrupt 0xFFFFFFFF prefix) → marked poisoned, no bytes hoarded, all later input dropped.
     func test_oversizedLengthPoisonsFramer() {
         var framer = StreamFramer()
         var header = Data()
@@ -32,11 +32,11 @@ final class StreamFramerTests: XCTestCase {
         withUnsafeBytes(of: huge) { header.append(contentsOf: $0) }
         XCTAssertEqual(framer.append(header), [])
         XCTAssertTrue(framer.poisoned)
-        // 中毒后即使收到合法帧也不再解(流已无法对齐,调用方应断开重连)。
+        // Once poisoned, even valid frames are no longer decoded (the stream can't be realigned; the caller should disconnect and reconnect).
         XCTAssertEqual(framer.append(StreamFramer.frame(Data([1, 2, 3]))), [])
     }
 
-    /// 中毒前已切出的完整帧仍应返回(损坏点之前的数据有效)。
+    /// Complete frames cut before poisoning are still returned (data before the corruption point is valid).
     func test_framesBeforePoisonStillDelivered() {
         let good = Data([9, 9])
         var chunk = StreamFramer.frame(good)
@@ -47,7 +47,7 @@ final class StreamFramerTests: XCTestCase {
         XCTAssertTrue(framer.poisoned)
     }
 
-    /// 恰好等于上限的帧长是合法的(只等待字节,不中毒)。
+    /// A frame length exactly equal to the cap is valid (just waits for bytes, not poisoned).
     func test_maxLengthHeaderIsNotPoisoned() {
         var framer = StreamFramer()
         var header = Data()

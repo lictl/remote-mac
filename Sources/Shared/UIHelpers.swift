@@ -1,9 +1,10 @@
 import AppKit
 
-/// 统一的「文字链接」(灰色),两端窗口共用——如「‹ 切换角色」。
+/// Shared gray text link used by both roles' windows, e.g. "‹ Switch role".
 ///
-/// 用**可点击的 NSTextField(label)** 而非 NSButton:label 文字从 `frame.x` 精确起笔、无按钮内边距,
-/// 因此能与下方内容(远控码 / 输入框)做到**像素级左对齐**。点击经 NSClickGestureRecognizer 触发。
+/// A **clickable NSTextField (label)** rather than an NSButton: label text starts exactly at
+/// `frame.x` with no button padding, so it **left-aligns pixel-perfectly** with the content below
+/// (remote code / text field). Clicks fire via NSClickGestureRecognizer.
 func makeLinkLabel(_ title: String, target: AnyObject, action: Selector) -> NSTextField {
     let l = NSTextField(labelWithString: title)
     l.font = .systemFont(ofSize: 12)

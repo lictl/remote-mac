@@ -7,14 +7,14 @@ final class RoomCodeTests: XCTestCase {
         for _ in 0..<50 {
             let code = RoomCode.generate()
             XCTAssertEqual(code.count, 6)
-            XCTAssertTrue(code.allSatisfy { allowed.contains($0) }, "应只含无歧义大写字母数字:\(code)")
-            XCTAssertFalse(code.contains(where: { "01OIL".contains($0) }), "不应含易混字符:\(code)")
+            XCTAssertTrue(code.allSatisfy { allowed.contains($0) }, "should contain only unambiguous uppercase letters and digits: \(code)")
+            XCTAssertFalse(code.contains(where: { "01OIL".contains($0) }), "should not contain easily confused characters: \(code)")
         }
     }
 
     func test_generate_varies() {
         let codes = Set((0..<20).map { _ in RoomCode.generate() })
-        XCTAssertGreaterThan(codes.count, 1, "20 次生成应基本各不相同")
+        XCTAssertGreaterThan(codes.count, 1, "20 generations should be essentially all different")
     }
 
     func test_normalize_trimsAndUppercases() {

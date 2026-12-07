@@ -1,19 +1,21 @@
 import Foundation
 
-/// 关键帧请求(Client→Host,反向通道,magic `ZKKR`)——线格式:**仅 4 字节 magic**,无载荷。
+/// Keyframe request (Client→Host, back channel, magic `ZKKR`). Wire format: **just the 4-byte magic**, no payload.
 ///
-/// 用途:Client 在「解不出画面」时(中途加入还没等到关键帧 / 丢包后解码失序)主动向 Host
-/// 要一个关键帧,Host 在下一帧编码时强制 IDR——画面恢复从"等关键帧间隔(~1s)"变"下一帧"。
-/// 请求端做了限频(见 `ClientConnection.requestKeyframe`),Host 侧即便收到风暴也只是
-/// 把"下一帧强制关键帧"的标记置位,天然幂等、无放大效应。
+/// Purpose: when the client can't decode a picture (joined mid-stream before a keyframe, or the
+/// decoder lost sync after packet loss), it asks the host for a keyframe, and the host forces an
+/// IDR on the next encoded frame. Recovery drops from "wait for the keyframe interval (~1s)" to
+/// "next frame". The requester rate-limits (see `ClientConnection.requestKeyframe`); even a storm
+/// on the host side only sets the "force keyframe next" flag, which is idempotent with no amplification.
 ///
-/// 与反向通道其它消息不冲突:InputEvent 首字节是 tag(1..6)≠'Z';ZKC1/ZKFB 靠前 4 字节区分。
+/// No clash with other back-channel messages: InputEvent's first byte is a tag (1..6) ≠ 'Z';
+/// ZKC1/ZKFB are told apart by their first 4 bytes.
 enum KeyframeRequest {
     static let magic: [UInt8] = [0x5A, 0x4B, 0x4B, 0x52] // "ZKKR"
 
     static func encode() -> Data { Data(magic) }
 
-    /// 仅当恰好 4 字节且 magic 匹配才算请求(防止把别的消息前缀误判进来)。
+    /// Counts as a request only if exactly 4 bytes with a matching magic (so other messages sharing the prefix aren't misread).
     static func isRequest(_ data: Data) -> Bool {
         data.count == 4 && Array(data) == magic
     }

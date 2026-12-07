@@ -21,25 +21,25 @@ final class AudioPacketTests: XCTestCase {
     }
 
     func test_roundTrip_aacVariableLength() {
-        // AAC 包载荷变长(不等于 frameCount*ch*4),decode 不应做 PCM 长度校验。
+        // AAC packet payloads are variable length (not frameCount*ch*4); decode must not apply the PCM length check.
         let p = AudioPacket(pts: 123, sampleRate: 48000, channels: 2, codec: .aac,
                             frameCount: 1024, payload: Data([0xDE, 0xAD, 0xBE, 0xEF, 0x01]))
         XCTAssertEqual(AudioPacket.decode(p.encode()), p)
     }
 
     func test_decode_aacOversizedRejected() {
-        // AAC 包超 16KB 上限 → 拒绝(防异常/损坏的超大包打到系统解码器)。
+        // AAC packet over the 16KB cap → rejected (keeps abnormal/corrupt oversized packets away from the system decoder).
         let big = AudioPacket(pts: 0, sampleRate: 48000, channels: 2, codec: .aac,
                               frameCount: 1024, payload: Data(repeating: 0xAB, count: 20000))
         XCTAssertNil(AudioPacket.decode(big.encode()))
-        // 合理大小的 AAC 包仍可解。
+        // A reasonably sized AAC packet still decodes.
         let ok = AudioPacket(pts: 0, sampleRate: 48000, channels: 2, codec: .aac,
                              frameCount: 1024, payload: Data(repeating: 0xAB, count: 800))
         XCTAssertEqual(AudioPacket.decode(ok.encode()), ok)
     }
 
     func test_decode_truncatedReturnsNil() {
-        XCTAssertNil(AudioPacket.decode(Data([0x5A, 0x4B, 0x41]))) // 不足 magic
+        XCTAssertNil(AudioPacket.decode(Data([0x5A, 0x4B, 0x41]))) // shorter than the magic
     }
 
     func test_decode_wrongMagicReturnsNil() {
@@ -52,7 +52,7 @@ final class AudioPacketTests: XCTestCase {
         bad.append(contentsOf: [UInt8](repeating: 0, count: 8))    // pts
         bad.append(contentsOf: [0x80, 0xBB, 0x00, 0x00])           // 48000 LE
         bad.append(2)                                              // channels
-        bad.append(0xFE)                                           // 未知 codec
+        bad.append(0xFE)                                           // unknown codec
         bad.append(contentsOf: [0, 4, 0, 0])                       // frameCount
         bad.append(contentsOf: [1, 2, 3])
         XCTAssertNil(AudioPacket.decode(bad))
@@ -65,8 +65,8 @@ final class AudioPacketTests: XCTestCase {
         bad.append(contentsOf: [0x80, 0xBB, 0x00, 0x00])           // 48000 LE
         bad.append(2)                                              // channels
         bad.append(0)                                             // codec=pcmFloat32
-        bad.append(contentsOf: [4, 0, 0, 0])                       // frameCount=4 → 需 4*2*4=32 字节
-        bad.append(contentsOf: [0, 0, 0, 0, 0, 0, 0, 0])           // 只 8 字节
+        bad.append(contentsOf: [4, 0, 0, 0])                       // frameCount=4 → needs 4*2*4=32 bytes
+        bad.append(contentsOf: [0, 0, 0, 0, 0, 0, 0, 0])           // only 8 bytes
         XCTAssertNil(AudioPacket.decode(bad))
     }
 }

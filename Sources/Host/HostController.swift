@@ -2,24 +2,24 @@ import AppKit
 import CoreMedia
 import CoreVideo
 
-/// Host(被控端)控制器。**小窗口**:只显示远控码 + 「允许远程控制」开关 + 一行连接状态。
-/// 不再做本地预览镜像(看自己屏幕没意义,且省去"自己解码自己"的 CPU)。
-/// 后台持续:抓屏 → HEVC 编码 →(外网端到端加密)推送给控制端。
+/// Host (controlled Mac) controller. **Small window**: only the room code, the "Allow remote control" toggle and one status line.
+/// No local preview mirror anymore (watching your own screen is pointless, and it saves the CPU of "decoding yourself").
+/// Runs continuously in the background: capture screen → HEVC encode → (end-to-end encrypted on WAN) push to the controller.
 ///
-/// 单 app 架构下由顶层 `AppDelegate`(角色选择)在选「被控端」后 `start()`;非 NSApplicationDelegate。
+/// In the single-app architecture the top-level `AppDelegate` (role picker) calls `start()` once "Host" is chosen; not an NSApplicationDelegate.
 final class HostController: NSObject {
     private var window: NSWindow!
     private let capture = ScreenCaptureEngine()
     private let encoder = HEVCEncoder()
     private let server = HostServer()
     private let injector = EventInjector()
-    /// 音频打包:默认 AAC 压缩(省外网带宽);`REMOTEMAC_AUDIO_PCM=1` 退回未压缩 Float32(兜底)。
+    /// Audio packing: AAC by default (saves WAN bandwidth); `REMOTEMAC_AUDIO_PCM=1` falls back to uncompressed Float32.
     private let audioPacker = AudioPacker(useAAC: ProcessInfo.processInfo.environment["REMOTEMAC_AUDIO_PCM"] != "1")
-    /// 防空闲休眠:Host 作为远控被控端必须常醒(详见 SleepInhibitor)。整个运行期持有。
+    /// Prevents idle sleep: as a remote-control host this Mac must stay awake (see SleepInhibitor). Held for the whole run.
     private let sleepInhibitor = SleepInhibitor()
-    /// 剪贴板双向同步(纯文本)。
+    /// Bidirectional clipboard sync (plain text).
     private let clipboardSync = ClipboardSync()
-    /// 自适应码率(opt-in:REMOTEMAC_ADAPTIVE=1)。nil=固定码率。
+    /// Adaptive bitrate (opt-in: REMOTEMAC_ADAPTIVE=1). nil = fixed bitrate.
     private var adaptive: AdaptiveBitrateController?
     private let frameCountLock = NSLock()
     private var sentFrameCount = 0
@@ -36,33 +36,33 @@ final class HostController: NSObject {
     private var secretLabel: NSTextField!
     private var regenerateButton: NSButton!
     private var secretCaptionReset: DispatchWorkItem?
-    /// 顶层 AppDelegate 注入:点「切换角色」时停掉本端、回到角色选择窗。
+    /// Injected by the top-level AppDelegate: "Switch role" stops this side and returns to the role picker.
     var onSwitchRole: (() -> Void)?
-    /// 菜单栏图标 + 菜单(被控端常驻入口)。
+    /// Menu bar icon + menu (the host's always-present entry point).
     private var statusBar: HostStatusBar?
     private let permissionGuide = PermissionGuideController()
-    /// 菜单顶部的临时告警(如远控码被占用),随状态行提示一起过期。
+    /// Temporary warning at the top of the menu (e.g. room code taken); expires together with the status-line notice.
     private var menuNotice: String?
-    /// 权限未齐时定期复查(用户可能在系统设置里打开了开关),齐了就停。
+    /// Periodic recheck while permissions are incomplete (the user may flip them on in System Settings); stops once all are granted.
     private var permissionWatch: Timer?
 
-    /// 当前远控码(动态生成、**持久化**:不每次启动都换,重启沿用上次;只在点「刷新」时换)。
+    /// Current room code (generated and **persisted**: not changed on every launch, reused after restart; only changes on "Refresh").
     private var currentRoom = ""
-    /// 持久化远控码的 UserDefaults 键(域=bundle id icu.lucas.RemoteMac)。
+    /// UserDefaults key for the persisted room code (domain = bundle id icu.lucas.RemoteMac).
     private static let savedRoomKey = "remotemac.hostRoom"
-    /// 外网中转配置(若有)。决定服务走中转还是局域网,以及展示的远控码。
+    /// WAN relay config (if any). Decides whether we serve via relay or LAN, and which room code is shown.
     private var relayConfig: RelayConfig?
-    /// 配对口令(协议 v2 必需,局域网/外网通用)。配置优先;否则钥匙串里首次运行自动生成的那个。
+    /// Pairing passphrase (required by protocol v2, for both LAN and WAN). Config wins; otherwise the one auto-generated in the Keychain on first run.
     private var pairingSecret = ""
-    /// 口令来自配置(REMOTEMAC_SECRET / relay.conf)→ 不在窗口里展示、也不允许重新生成。
+    /// Passphrase comes from config (REMOTEMAC_SECRET / relay.conf) → not shown in the window and cannot be regenerated.
     private var secretFromConfig = false
     private var pairingKeys: PairingKeys { PairingKeys(secret: pairingSecret) }
-    /// 是否允许被远程控制(开关)。关 → 停止服务,中转上无 Host 在场,连不上。
+    /// Whether remote control is allowed (the toggle). Off → service stops; no Host present on the relay, so nobody can connect.
     private var serving = true
     private var clientConnected = false
-    /// 「对端在场」镜像(= serving && clientConnected),供捕获/编码回调线程读 ——
-    /// 无人观看时跳过 HEVC/AAC 编码(发送端反正会丢),常驻被控端不再空耗 CPU/电。
-    /// 主线程写(refreshStatus)、捕获线程读,锁保护。
+    /// "Peer present" mirror (= serving && clientConnected), read by capture/encode callback threads.
+    /// With nobody watching, HEVC/AAC encoding is skipped (the sender would drop it anyway), so an idle resident host doesn't burn CPU/power.
+    /// Written on the main thread (refreshStatus), read on the capture thread; lock-protected.
     private let peerActiveLock = NSLock()
     private var _peerActive = false
     private var isPeerActive: Bool {
@@ -73,12 +73,12 @@ final class HostController: NSObject {
         let was = _peerActive
         _peerActive = v
         peerActiveLock.unlock()
-        // 新观看者上线:下一帧直接编关键帧——活动画面下不用等关键帧间隔(~1s)/静止重发(0.5s),立即出图。
+        // New viewer: encode the next frame as a keyframe so with an active screen there's no wait for the keyframe interval (~1s) / idle resend (0.5s).
         if v && !was { setForceKeyframeNext() }
     }
 
-    /// 「下一帧强制关键帧」标记 —— Client 的 ZKKR 请求 / 新观看者上线 / 捕获恢复都置它,
-    /// 捕获回调编码时消费(置位/消费分别在网络与捕获线程,锁保护)。幂等:多次置位只多编一个关键帧。
+    /// "Force keyframe on next frame" flag. Set by the client's ZKKR request, a new viewer, or capture recovery;
+    /// consumed when the capture callback encodes (set/consume happen on network and capture threads; lock-protected). Idempotent: repeated sets cost only one extra keyframe.
     private let keyframeFlagLock = NSLock()
     private var _forceKeyframeNext = false
     private func setForceKeyframeNext() {
@@ -89,26 +89,26 @@ final class HostController: NSObject {
         let v = _forceKeyframeNext; _forceKeyframeNext = false; return v
     }
 
-    // MARK: - 按需录屏 + 捕获自愈
+    // MARK: - On-demand screen capture + capture self-healing
     //
-    // **只在有已认证的控制端时录屏**:没人看时不开 ScreenCaptureKit,菜单栏的"正在录屏"指示也就不会常亮。
-    // 控制端连上 → 立即启动捕获(首帧强制关键帧);断开 → 宽限 `captureIdleGrace` 秒后停止
-    // (宽限内重连/重新握手不必反复开关录屏)。
+    // **Capture only while an authenticated controller is present**: with nobody watching ScreenCaptureKit stays off, so the menu bar "recording" indicator isn't always lit.
+    // Controller connects → start capture immediately (first frame forced keyframe); disconnects → stop after a `captureIdleGrace`-second grace
+    // (so reconnects / re-handshakes within the grace period don't toggle capture on and off).
     //
-    // 状态机保证**同一时刻至多一个启动在途**:SCStream 启动是异步的,若在途时又发起一次,
-    // 两次完成回调会互相覆盖引擎里的 stream 引用,泄漏出一条停不掉的录屏流(指示灯常亮)。
-    // 运行中死掉(显示器深睡、登出、SCK 故障)走 onError → 仍需要时按退避自动重启。
+    // The state machine guarantees **at most one start in flight**: SCStream start is async, and starting again while one is in flight lets
+    // the two completion callbacks overwrite each other's stream reference in the engine, leaking an unstoppable capture stream (indicator stuck on).
+    // Dying while running (display deep sleep, logout, SCK failure) goes through onError → auto-restart with backoff if still wanted.
 
     private enum CaptureState { case idle, starting, running }
     private var captureState = CaptureState.idle
-    /// 是否需要录屏(= 有控制端,或处于断开后的宽限期内)。主线程读写。
+    /// Whether capture is wanted (= a controller is present, or we're in the grace period after it left). Main thread only.
     private var captureWanted = false
     private var captureStopWork: DispatchWorkItem?
     private static let captureIdleGrace: TimeInterval = 5
-    /// 捕获重启的指数退避(秒)。成功后复位;上限 30s。
+    /// Exponential backoff for capture restarts (seconds). Reset on success; capped at 30s.
     private var captureBackoff: TimeInterval = 1
 
-    /// 由 refreshStatus 在"有/无控制端"变化时调用(主线程)。
+    /// Called by refreshStatus when "controller present / absent" changes (main thread).
     private func updateCaptureDemand(active: Bool) {
         if active {
             captureStopWork?.cancel(); captureStopWork = nil
@@ -122,7 +122,7 @@ final class HostController: NSObject {
                 self.captureStopWork = nil
                 self.captureWanted = false
                 self.stopCaptureIfRunning()
-                NSLog("[RemoteMac] 无控制端,已停止屏幕录制")
+                NSLog("[RemoteMac] No controller, screen capture stopped")
             }
             captureStopWork = work
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.captureIdleGrace, execute: work)
@@ -131,8 +131,8 @@ final class HostController: NSObject {
 
     private func startCaptureIfNeeded() {
         guard captureWanted, captureState == .idle else { return }
-        // 未授权屏幕录制时不去碰 ScreenCaptureKit(否则每次重试都可能触发系统弹窗);
-        // 授权在权限引导里完成,通常要重启进程才生效——这里低频复查即可。
+        // Without Screen Recording permission, don't touch ScreenCaptureKit (each retry could trigger a system prompt);
+        // permission is granted via the permission guide and usually needs a process restart to take effect, so a slow recheck is enough here.
         guard HostPermission.screenRecording.status == .granted else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.startCaptureIfNeeded() }
             return
@@ -142,27 +142,27 @@ final class HostController: NSObject {
             guard let self else { return }
             if let error {
                 self.captureState = .idle
-                NSLog("[RemoteMac] 启动捕获失败,稍后重试: \(error)")
+                NSLog("[RemoteMac] Failed to start capture, retrying later: \(error)")
                 self.scheduleCaptureRestart()
                 return
             }
             self.captureState = .running
-            // 启动在途期间控制端已走(宽限也过了)→ 立即拆掉,不留幽灵录屏。
+            // The controller left (and the grace period passed) while the start was in flight → tear down now, no ghost capture.
             guard self.captureWanted else { self.stopCaptureIfRunning(); return }
             self.captureBackoff = 1
-            self.setForceKeyframeNext()   // 第一帧就是关键帧,控制端立即出画面
-            NSLog("[RemoteMac] 屏幕录制已启动")
+            self.setForceKeyframeNext()   // first frame is a keyframe so the controller shows a picture immediately
+            NSLog("[RemoteMac] Screen capture started")
         }
     }
 
-    /// 停止正在运行的捕获。启动在途时不动:其完成回调会看到 captureWanted=false 并自行拆掉。
+    /// Stops a running capture. Does nothing while a start is in flight: its completion sees captureWanted=false and tears down itself.
     private func stopCaptureIfRunning() {
         guard captureState == .running else { return }
         capture.stop()
         captureState = .idle
     }
 
-    /// 按当前退避调度一次重启(主线程调);届时仍需要才真的启动。
+    /// Schedules one restart using the current backoff (main thread); it only starts if still wanted by then.
     private func scheduleCaptureRestart() {
         guard captureWanted else { return }
         let delay = captureBackoff
@@ -170,34 +170,34 @@ final class HostController: NSObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.startCaptureIfNeeded() }
     }
 
-    /// 启动被控端(由顶层 AppDelegate 调用)。
-    /// `showWindow`:用户刚选了被控端 → 弹出窗口;开机自启/记住的角色 → 静默,只在菜单栏出现。
-    /// 无论哪种,必需权限没齐都会弹权限引导。
+    /// Starts the host (called by the top-level AppDelegate).
+    /// `showWindow`: the user just chose Host → show the window; launch at login / remembered role → silent, menu bar only.
+    /// Either way, the permission guide pops up if required permissions are missing.
     func start(showWindow: Bool) {
         loadPairingSecret()
         let w: CGFloat = 360, h: CGFloat = 300
-        let leftX: CGFloat = 22                 // 统一左边距;所有内容与「切换角色」左对齐
+        let leftX: CGFloat = 22                 // shared left margin; all content left-aligns with "Switch role"
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: w, height: h),
                           styleMask: [.titled, .closable, .miniaturizable],
                           backing: .buffered, defer: false)
         window.title = String(localized: "RemoteMac — Host")
-        // 🔴 必须置 false:被控端关窗后常驻(Dock 可唤回)。默认 true 会在关窗时释放 window,
-        // 之后 showWindow() 访问已释放的 window → objc_retain 野指针崩溃。
+        // 🔴 Must be false: the host stays resident after its window closes (reopenable from the Dock). The default true releases the window
+        // on close, and a later showWindow() touches the freed window → objc_retain dangling-pointer crash.
         window.isReleasedWhenClosed = false
         guard let content = window.contentView else { return }
 
-        // ‹ 切换角色(左上角,左缘与下方内容精确对齐)
+        // ‹ Switch role (top left, left edge exactly aligned with the content below)
         let back = makeLinkLabel(String(localized: "‹ Switch role"), target: self, action: #selector(switchRoleTapped))
         back.frame = NSRect(x: leftX, y: h - 32, width: 110, height: 18)
         content.addSubview(back)
 
-        // 权限设置…(右上角)
+        // Permissions… (top right)
         let perms = makeLinkLabel(String(localized: "Permissions…"), target: self, action: #selector(showPermissionGuide))
         perms.alignment = .right
         perms.frame = NSRect(x: w - leftX - 110, y: h - 32, width: 110, height: 18)
         content.addSubview(perms)
 
-        // "远控码" / "局域网模式" 标题(左)
+        // "Room code" / "LAN mode" caption (left)
         captionLabel = NSTextField(labelWithString: String(localized: "Room code"))
         captionLabel.font = .systemFont(ofSize: 12, weight: .medium)
         captionLabel.textColor = .secondaryLabelColor
@@ -205,7 +205,7 @@ final class HostController: NSObject {
         captionLabel.frame = NSRect(x: leftX, y: h - 64, width: w - leftX * 2, height: 15)
         content.addSubview(captionLabel)
 
-        // 远控码大字(左,点击复制)
+        // Room code in large type (left, click to copy)
         codeLabel = NSTextField(labelWithString: "—")
         codeLabel.font = .monospacedSystemFont(ofSize: 32, weight: .bold)
         codeLabel.alignment = .left
@@ -213,7 +213,7 @@ final class HostController: NSObject {
         codeLabel.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(copyCode)))
         content.addSubview(codeLabel)
 
-        // 刷新远控码(放在远控码右侧,占用横向空间,不挤成一列)
+        // Refresh room code (right of the code, using horizontal space instead of stacking in one column)
         refreshButton = NSButton(title: String(localized: "↻ Refresh"), target: self, action: #selector(refreshCode))
         refreshButton.bezelStyle = .rounded
         refreshButton.controlSize = .small
@@ -222,7 +222,7 @@ final class HostController: NSObject {
         refreshButton.frame = NSRect(x: w - leftX - rbw, y: h - 100, width: rbw, height: 26)
         content.addSubview(refreshButton)
 
-        // 复制提示 / 反馈(左,在远控码下方)
+        // Copy hint / feedback (left, below the room code)
         copyHint = NSTextField(labelWithString: String(localized: "Click the room code to copy it"))
         copyHint.font = .systemFont(ofSize: 11)
         copyHint.textColor = .tertiaryLabelColor
@@ -230,7 +230,7 @@ final class HostController: NSObject {
         copyHint.frame = NSRect(x: leftX, y: h - 128, width: 220, height: 14)
         content.addSubview(copyHint)
 
-        // 配对口令(控制端首次连接时粘贴一次;点击复制)+ 重新生成
+        // Pairing passphrase (pasted once on the controller's first connection; click to copy) + Regenerate
         secretCaption = NSTextField(labelWithString: String(localized: "Pairing secret (enter it on the Controller the first time)"))
         secretCaption.font = .systemFont(ofSize: 12, weight: .medium)
         secretCaption.textColor = .secondaryLabelColor
@@ -255,15 +255,15 @@ final class HostController: NSObject {
         content.addSubview(regenerateButton)
         updateSecretDisplay()
 
-        // 允许远程控制开关(左)
+        // "Allow remote control" toggle (left)
         enableButton = NSButton(checkboxWithTitle: String(localized: "Allow remote control"), target: self, action: #selector(toggleServing(_:)))
         enableButton.state = .on
         enableButton.sizeToFit()
         enableButton.frame = NSRect(x: leftX, y: 56, width: enableButton.frame.width, height: 20)
         content.addSubview(enableButton)
 
-        // 连接状态(左,带圆点)
-        // 两行:英文的提示句(中转拒绝 / 口令不符等)单行放不下。
+        // Connection status (left, with a dot)
+        // Two lines: the English notices (relay refused / wrong passphrase etc.) don't fit on one.
         statusLabel = NSTextField(wrappingLabelWithString: String(localized: "○ Waiting for a connection"))
         statusLabel.font = .systemFont(ofSize: 12)
         statusLabel.textColor = .secondaryLabelColor
@@ -274,16 +274,16 @@ final class HostController: NSObject {
         content.addSubview(statusLabel)
 
         window.center()
-        // 辅助功能/屏幕录制的申请统一由权限引导负责(不再启动即弹系统对话框)。
-        // 远控常驻:阻止系统/显示器空闲休眠(否则人在外面时 Studio 睡了连不上、捕获停帧)。
+        // Accessibility/Screen Recording requests are all handled by the permission guide (no system dialogs at launch anymore).
+        // Always-on remote control: prevent system/display idle sleep (otherwise the Studio sleeps while you're away, can't be reached, and capture stalls).
         sleepInhibitor.begin(reason: "RemoteMac: Host service running")
 
-        // "控制端已连接" = 已通过配对口令认证的会话(局域网/外网同一语义;只连上 TCP/中转不算)。
+        // "Controller connected" = a session authenticated with the pairing passphrase (same meaning on LAN/WAN; a bare TCP/relay connection doesn't count).
         server.onSessionStarted = { [weak self] in
             DispatchQueue.main.async { self?.clientConnected = true; self?.refreshStatus() }
         }
-        // 会话结束:先在服务队列上(与注入同线程)把按住的键/鼠标键抬起,再更新状态。
-        // 强持有 injector:切换角色/退出时本控制器可能已释放,释放按键这一步不能被跳过。
+        // Session ended: first release held keys/mouse buttons on the server queue (same thread as injection), then update status.
+        // Strongly hold injector: this controller may already be freed on role switch/quit, and releasing keys must not be skipped.
         server.onSessionEnded = { [weak self, injector] in
             injector.releaseAll()
             DispatchQueue.main.async { self?.clientConnected = false; self?.refreshStatus() }
@@ -294,52 +294,52 @@ final class HostController: NSObject {
         server.onAuthFailed = { [weak self] in
             DispatchQueue.main.async { self?.showStatusNotice(String(localized: "⚠️ A device tried to connect with the wrong pairing secret and was refused")) }
         }
-        // 反向通道:已认证会话的输入事件 → 注入(在服务队列上;CGEventPost 线程安全)。
+        // Reverse channel: input events from the authenticated session → inject (on the server queue; CGEventPost is thread-safe).
         server.onInputEvent = { [weak self] event in self?.injector.inject(event) }
 
-        // 剪贴板双向同步:本机(Studio)复制 → 推给控制端;收到控制端的 → 写入本机(NSPasteboard 须主线程)。
+        // Bidirectional clipboard sync: local (Studio) copy → push to controller; controller's text → write locally (NSPasteboard needs the main thread).
         server.onClipboard = { [weak self] text in
             DispatchQueue.main.async { self?.clipboardSync.applyRemote(text) }
         }
         clipboardSync.onLocalChange = { [weak self] text in self?.server.sendClipboard(text) }
         clipboardSync.start()
 
-        // 自适应码率:Client 每秒上报收帧 fps → 比对本机发帧 fps → 调码率(主线程处理)。
+        // Adaptive bitrate: the client reports received fps every second → compare with local sent fps → adjust bitrate (on the main thread).
         server.onFeedback = { [weak self] clientFps in
             DispatchQueue.main.async { self?.handleFeedback(clientFps: clientFps) }
         }
 
-        // Client 解不出画面时请求关键帧(ZKKR)→ 下一帧强制 IDR(标记线程安全,无需切主线程)。
+        // When the client can't decode it requests a keyframe (ZKKR) → force IDR on the next frame (the flag is thread-safe, no main-thread hop needed).
         server.onKeyframeRequest = { [weak self] in self?.setForceKeyframeNext() }
 
-        // 外网模式(设了 REMOTEMAC_RELAY+REMOTEMAC_ROOM)→ 出站连中转;否则走局域网 Bonjour。
+        // WAN mode (REMOTEMAC_RELAY + REMOTEMAC_ROOM set) → outbound to the relay; otherwise LAN Bonjour.
         if let relay = RelayConfig.load() {
             relayConfig = relay
-            NSLog("[RemoteMac] Host 外网模式 → 中转 %@:%d(端到端加密)", relay.host, Int(relay.port))
-            // 外网画质(可用 env 调,免重编;改完重启 Host 生效)——默认**原画分辨率 + 7Mbps**(清晰与跟手的折中)。
-            //   REMOTEMAC_WAN_MAXDIM   分辨率长边上限,0/不设 = 原画;弱网想省流可设 1920/1440
-            //   REMOTEMAC_WAN_BITRATE  码率 bps(默认 7_000_000);还卡就调低(5000000/4000000),想更清且链路扛得住就调高
-            //   REMOTEMAC_WAN_KEYFRAME 关键帧间隔帧(默认 60)
-            // ⚠️ 取舍:码率是延迟的主因——越高越清晰但越吃带宽,塞满链路会 bufferbloat 拖慢一切(含输入)。
-            //    分辨率几乎不影响延迟,只影响"同码率下的清晰度"。编码器有 DataRateLimits(1.5x)硬上限 + 中转慢链路丢帧兜底。
+            NSLog("[RemoteMac] Host WAN mode → relay %@:%d (end-to-end encrypted)", relay.host, Int(relay.port))
+            // WAN quality (tunable via env, no rebuild; restart Host after changing). Default: **native resolution + 7 Mbps** (clarity vs. responsiveness).
+            //   REMOTEMAC_WAN_MAXDIM   cap on the long side; 0/unset = native. On weak networks set 1920/1440 to save bandwidth
+            //   REMOTEMAC_WAN_BITRATE  bitrate in bps (default 7_000_000); still laggy → lower it (5000000/4000000); want sharper and the link can take it → raise it
+            //   REMOTEMAC_WAN_KEYFRAME keyframe interval in frames (default 60)
+            // ⚠️ Trade-off: bitrate is the main driver of latency. Higher is sharper but eats bandwidth; saturating the link causes bufferbloat that slows everything (input too).
+            //    Resolution barely affects latency, only "sharpness at a given bitrate". The encoder has a DataRateLimits (1.5x) hard cap, plus the relay drops frames on slow links as a fallback.
             let env = ProcessInfo.processInfo.environment
             let wanBitrate = env["REMOTEMAC_WAN_BITRATE"].flatMap { Int($0) } ?? 7_000_000
             let wanMaxDim = env["REMOTEMAC_WAN_MAXDIM"].flatMap { Int($0) } ?? 0
             let wanKey = env["REMOTEMAC_WAN_KEYFRAME"].flatMap { Int($0) } ?? 60
             encoder.bitRate = wanBitrate
             encoder.maxKeyFrameInterval = wanKey
-            capture.maxDimension = wanMaxDim > 0 ? wanMaxDim : nil   // 0 = 原画分辨率(不降采样)
-            NSLog("[RemoteMac] 外网画质:%@ + %dMbps", wanMaxDim > 0 ? "长边\(wanMaxDim)" : "原画分辨率", wanBitrate / 1_000_000)
-            // 自适应码率(opt-in)。默认 ceiling=起始码率(保护式,只在拥塞时降、不向上探测=无振荡);
-            // 设 REMOTEMAC_WAN_BITRATE_MAX 才允许网好时向上升到该上限。
+            capture.maxDimension = wanMaxDim > 0 ? wanMaxDim : nil   // 0 = native resolution (no downscaling)
+            NSLog("[RemoteMac] WAN quality: %@ + %dMbps", wanMaxDim > 0 ? "long side \(wanMaxDim)" : "native resolution", wanBitrate / 1_000_000)
+            // Adaptive bitrate (opt-in). By default ceiling = start bitrate (protective: only lowers under congestion, never probes upward = no oscillation);
+            // set REMOTEMAC_WAN_BITRATE_MAX to allow climbing to that cap when the network is good.
             if env["REMOTEMAC_ADAPTIVE"] == "1" {
                 let floor = env["REMOTEMAC_WAN_BITRATE_MIN"].flatMap { Int($0) } ?? 2_000_000
                 let ceiling = env["REMOTEMAC_WAN_BITRATE_MAX"].flatMap { Int($0) } ?? wanBitrate
                 adaptive = AdaptiveBitrateController(start: wanBitrate, floor: floor, ceiling: ceiling)
-                NSLog("[RemoteMac] 自适应码率开启:起始%dM 下限%dM 上限%dM", wanBitrate/1_000_000, floor/1_000_000, ceiling/1_000_000)
+                NSLog("[RemoteMac] Adaptive bitrate on: start %dM, min %dM, max %dM", wanBitrate/1_000_000, floor/1_000_000, ceiling/1_000_000)
             }
-            // 远控码:REMOTEMAC_ROOM 设了则用固定码(测试/常驻);否则**持久化**——
-            // 沿用上次保存的码(重启不变),首次运行才随机生成并存下。点「刷新」才换。
+            // Room code: if REMOTEMAC_ROOM is set use that fixed code (testing/always-on); otherwise it's **persisted**:
+            // reuse the last saved code (stable across restarts), generating and saving a random one only on first run. Changes only on "Refresh".
             if !relay.room.isEmpty {
                 currentRoom = relay.room
             } else {
@@ -352,55 +352,55 @@ final class HostController: NSObject {
         } else {
             captionLabel.stringValue = String(localized: "Local network · encrypted")
             codeLabel.font = .systemFont(ofSize: 17, weight: .medium)
-            codeLabel.stringValue = HostIdentity.displayName   // 控制端列表里显示的就是这个名字
-            refreshButton.isHidden = true   // 局域网无远控码,藏刷新
-            copyHint.isHidden = true        // 无码可复制
+            codeLabel.stringValue = HostIdentity.displayName   // this is the name shown in the controller's list
+            refreshButton.isHidden = true   // no room code on LAN, hide Refresh
+            copyHint.isHidden = true        // nothing to copy
         }
-        applyServing()   // 按开关(默认开)启动服务
+        applyServing()   // start the service per the toggle (on by default)
 
-        // 编码侧:NV12 像素缓冲 → HEVC → VideoFramePacket → 推送。回调在捕获队列。
-        // 无人观看(isPeerActive=false)时直接跳过编码——发送端本来就会丢,编了纯属白耗 CPU。
-        // 控制端一连上,常规帧/静止重发(≤0.5s,强制关键帧)立即恢复出画面。
-        // 链路在排队(帧回执迟迟不回)→ 跳过编码这一帧:不往发送缓冲里继续堆,画面延迟不累积。
+        // Encode side: NV12 pixel buffer → HEVC → VideoFramePacket → push. Callbacks run on the capture queue.
+        // With nobody watching (isPeerActive=false) encoding is skipped; the sender would drop it anyway, so encoding is pure wasted CPU.
+        // Once a controller connects, regular frames / idle resend (≤0.5s, forced keyframe) bring the picture back immediately.
+        // Link backlogged (frame acks slow to return) → skip encoding this frame: don't keep piling into the send buffer, so latency doesn't accumulate.
         capture.onSampleBuffer = { [weak self] sampleBuffer in
             guard let self, self.isPeerActive, !self.server.shouldSkipVideoFrame(),
                   let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
             self.encoder.encode(pb, pts: CMSampleBufferGetPresentationTimeStamp(sampleBuffer),
                                 forceKeyframe: self.consumeForceKeyframe())
         }
-        // 屏幕静止时低频重发最后一帧(强制关键帧):静止画面/新连入也能立刻看到,不必等用户去动一下。
-        // 与 onSampleBuffer 同在捕获队列上串行调用,编码 PTS 仍单调(host 时钟)。
+        // When the screen is idle, resend the last frame at low frequency (forced keyframe) so a static screen / new connection shows up at once without the user moving anything.
+        // Runs serially on the capture queue with onSampleBuffer, so encoder PTS stays monotonic (host clock).
         capture.onIdleResend = { [weak self] pb, pts in
             guard let self, self.isPeerActive, !self.server.shouldSkipVideoFrame() else { return }
             self.encoder.encode(pb, pts: pts, forceKeyframe: true)
         }
-        // 排队解除后立刻补上最新画面(普通 P 帧即可,参考链没断)。
+        // Once the backlog clears, immediately deliver the latest frame (a normal P-frame is fine; the reference chain is intact).
         capture.onRedeliver = { [weak self] pb, pts in
             guard let self, self.isPeerActive else { return }
             self.encoder.encode(pb, pts: pts, forceKeyframe: self.consumeForceKeyframe())
         }
         server.onVideoBacklogCleared = { [weak self] in self?.capture.redeliverLastFrame() }
         startLatencyLog()
-        // 捕获中途死掉(显示器深睡/登出/SCK 故障)→ 拆干净后按退避自动恢复,不能让被控端永久黑屏。
+        // Capture died mid-run (display deep sleep / logout / SCK failure) → tear down cleanly and auto-recover with backoff; the host must never stay black for good.
         capture.onError = { [weak self] error in
-            NSLog("[RemoteMac] 捕获中断,将自动恢复: \(error)")
+            NSLog("[RemoteMac] Capture interrupted, will recover automatically: \(error)")
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.captureState == .running else { return }
                 self.capture.stop()
                 self.captureState = .idle
-                self.scheduleCaptureRestart()   // 仍有控制端才会重启
+                self.scheduleCaptureRestart()   // only restarts if a controller is still present
             }
         }
 
-        // 音频侧:系统音频帧 → (AAC/PCM)AudioPacket → 经同一连接推给 Client(回调在捕获音频队列,线程安全)。
-        // 一帧经 AAC 编码可能产出 0..N 个包(每包 1024 样本),逐个发送。无人观看时同样跳过。
+        // Audio side: system audio frames → (AAC/PCM) AudioPacket → pushed to the client over the same connection (callback on the capture audio queue, thread-safe).
+        // One frame may yield 0..N packets after AAC encoding (1024 samples each), sent one by one. Also skipped when nobody is watching.
         capture.onAudioSampleBuffer = { [weak self] sampleBuffer in
             guard let self, self.isPeerActive else { return }
             for packet in self.audioPacker.pack(sampleBuffer) { self.server.send(packet) }
         }
 
-        // 发送侧:每帧推给 Client(无连接时 HostServer 内部丢弃)。不再本地解码预览。
-        // 自适应码率开启时顺手计发帧数(供 handleFeedback 算本机发帧 fps)。
+        // Send side: push every frame to the client (HostServer drops it internally when not connected). No local decode preview anymore.
+        // With adaptive bitrate on, also count sent frames (for handleFeedback to compute local send fps).
         encoder.onPacket = { [weak self] packet in
             guard let self else { return }
             self.server.send(packet)
@@ -409,7 +409,7 @@ final class HostController: NSObject {
             }
         }
 
-        // 不在这里启动录屏:等控制端连上(refreshStatus → updateCaptureDemand)。
+        // Don't start capture here: wait for a controller to connect (refreshStatus → updateCaptureDemand).
 
         installStatusBar()
         permissionGuide.onDone = { [weak self] launchAtLogin in
@@ -421,25 +421,25 @@ final class HostController: NSObject {
             permissionGuide.show()
             watchPermissions()
         } else if showWindow || AppLifecycle.permissionGuidePending {
-            // 为授权而重启回来、且权限已齐 → 弹窗口作为"完成"反馈
+            // Back from a restart for permissions, and all are granted → show the window as "done" feedback
             AppLifecycle.permissionGuidePending = false
             self.showWindow()
         }
         refreshStatus()
     }
 
-    // MARK: - 时延统计
+    // MARK: - Latency stats
 
     private var latencyLogTimer: Timer?
     private var lastSkipped = 0
 
-    /// 有控制端时每 5s 记一行实测视频往返(帧发出 → 控制端回执)与跳帧数,便于排查"画面跟手"问题。
+    /// While a controller is present, log one line every 5s with the measured video round trip (frame sent → controller ack) and skipped frames, to debug responsiveness.
     private func startLatencyLog() {
         let t = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
             guard let self, self.isPeerActive else { return }
             let s = self.server.videoPacer.stats()
             let ms = { (v: Double?) in v.map { String(format: "%.0f", $0 * 1000) } ?? "—" }
-            NSLog("[RemoteMac][latency] 视频往返 最小 %@ms / 最近 %@ms,在途 %d 帧,5s 内跳过编码 %d 帧",
+            NSLog("[RemoteMac][latency] video round trip min %@ms / last %@ms, %d frames in flight, %d frames skipped encoding in 5s",
                   ms(s.minRTT), ms(s.lastRTT), s.inFlight, s.skipped - self.lastSkipped)
             self.lastSkipped = s.skipped
         }
@@ -447,7 +447,7 @@ final class HostController: NSObject {
         latencyLogTimer = t
     }
 
-    // MARK: - 菜单栏 / 权限
+    // MARK: - Menu bar / permissions
 
     private func installStatusBar() {
         statusBar = HostStatusBar(
@@ -487,7 +487,7 @@ final class HostController: NSObject {
         watchPermissions()
     }
 
-    /// 权限未齐时每 2s 复查一次,更新菜单栏图标与状态行;齐了即停。
+    /// While permissions are incomplete, recheck every 2s and update the menu bar icon and status line; stop once all are granted.
     private func watchPermissions() {
         permissionWatch?.invalidate()
         let t = Timer(timeInterval: 2, repeats: true) { [weak self] timer in
@@ -509,29 +509,29 @@ final class HostController: NSObject {
         if alert.runModal() == .alertFirstButtonReturn { NSApp.terminate(nil) }
     }
 
-    /// 停止(由顶层 AppDelegate 在退出/切换角色时调用)。
+    /// Stop (called by the top-level AppDelegate on quit / role switch).
     func stop() {
         statusBar?.remove(); statusBar = nil
         latencyLogTimer?.invalidate(); latencyLogTimer = nil
         permissionGuide.close()
         permissionWatch?.invalidate(); permissionWatch = nil
         captureStopWork?.cancel(); captureStopWork = nil
-        captureWanted = false    // 挂起的重启/迟到的启动结果看到它即放弃
+        captureWanted = false    // a pending restart / late start result sees this and gives up
         stopCaptureIfRunning()
         encoder.stop()
-        server.stop(waitUntilDone: true)   // 等会话结束回调跑完(释放被控端上按住的键)再返回
+        server.stop(waitUntilDone: true)   // wait for the session-ended callback (releasing keys held on the host) before returning
         clipboardSync.stop()
         sleepInhibitor.end()
     }
-    /// 被控端须常驻:顶层 AppDelegate 据此让"关窗不退出"。
+    /// The host must stay resident: the top-level AppDelegate uses this to keep running when the window closes.
     var staysResidentOnWindowClose: Bool { true }
-    /// 唤出被控端小窗口(菜单栏「显示被控端窗口」/ 再次打开 app)。
+    /// Brings up the small host window (menu bar "Show Host window" / reopening the app).
     func showWindow() {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    /// 点「切换角色」:收起本窗口,请求顶层回到角色选择(AppDelegate 负责 stop 本端)。
+    /// "Switch role": hide this window and ask the top level to go back to the role picker (AppDelegate stops this side).
     @objc private func switchRoleTapped() {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
@@ -544,9 +544,9 @@ final class HostController: NSObject {
         onSwitchRole?()
     }
 
-    /// 点远控码 → 复制到剪贴板,并短暂反馈。
+    /// Click the room code → copy it to the clipboard with brief feedback.
     @objc private func copyCode() {
-        guard relayConfig != nil, !currentRoom.isEmpty else { return }   // 局域网无码
+        guard relayConfig != nil, !currentRoom.isEmpty else { return }   // no code on LAN
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(currentRoom, forType: .string)
@@ -561,10 +561,10 @@ final class HostController: NSObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: work)
     }
 
-    // MARK: - 配对口令
+    // MARK: - Pairing passphrase
 
-    /// 配置优先;否则读钥匙串,**确认没有**才生成一个存下(首次运行)。
-    /// 钥匙串读失败 → 返回 false,不生成新口令(否则会悄悄换掉口令、已配对的控制端全部失效)。
+    /// Config wins; otherwise read the Keychain and generate and store one only if it's **confirmed absent** (first run).
+    /// Keychain read failure → return false and don't generate a new one (otherwise the passphrase would silently change and every paired controller would break).
     @discardableResult
     private func loadPairingSecret() -> Bool {
         if let configured = PairingSecret.configured() {
@@ -580,7 +580,7 @@ final class HostController: NSObject {
                 let fresh = PairingSecret.generate()
                 guard PairingStore.save(fresh, .host) else { pairingSecret = ""; return false }
                 pairingSecret = fresh
-                NSLog("[RemoteMac] 已生成新的配对口令(存入钥匙串)")
+                NSLog("[RemoteMac] Generated a new pairing passphrase (saved to the Keychain)")
             }
             return true
         } catch {
@@ -626,10 +626,10 @@ final class HostController: NSObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: work)
     }
 
-    /// 重新生成配对口令:所有已配对的控制端须重新填入新口令(当前会话立即断开)。
+    /// Regenerate the pairing passphrase: every paired controller must enter the new one (the current session drops immediately).
     @objc private func regenerateSecret() {
         guard !secretFromConfig else { return }
-        NSApp.activate(ignoringOtherApps: true)   // 从菜单栏触发时 app 可能不在前台,弹窗会被压在后面
+        NSApp.activate(ignoringOtherApps: true)   // when triggered from the menu bar the app may not be frontmost, and the alert would be buried
         let alert = NSAlert()
         alert.messageText = String(localized: "Regenerate the pairing secret?")
         alert.informativeText = String(localized: "The old secret stops working immediately: the current connection drops and every Controller must enter the new secret to connect again.")
@@ -643,39 +643,39 @@ final class HostController: NSObject {
         }
         pairingSecret = fresh
         updateSecretDisplay()
-        // 外网:同时换远控码。中转会记住"远控码 ↔ 旧口令令牌",沿用旧码会被当成冒名者拒绝。
+        // WAN: rotate the room code too. The relay remembers "room code ↔ old passphrase token", so keeping the old code would get us rejected as an impostor.
         if relayConfig != nil { rotateRoomCode() }
-        applyServing()   // 用新口令重启服务(旧会话断开)
+        applyServing()   // restart the service with the new passphrase (old session drops)
     }
 
-    // MARK: - 被控开关 / 状态
+    // MARK: - Serving toggle / status
 
     @objc private func toggleServing(_ sender: NSButton) {
         serving = (sender.state == .on)
         applyServing()
     }
 
-    /// 刷新远控码:生成新码并持久化、旧码立即失效(已连的控制端会断,需用新码重连)。
+    /// Refresh the room code: generate and persist a new one; the old code stops working at once (connected controllers drop and must reconnect with the new code).
     @objc private func refreshCode() {
-        guard relayConfig != nil else { return }   // 局域网无码
+        guard relayConfig != nil else { return }   // no code on LAN
         rotateRoomCode()
         clientConnected = false
-        applyServing()   // 用新码重连中转
+        applyServing()   // reconnect to the relay with the new code
     }
 
     private func rotateRoomCode() {
         currentRoom = RoomCode.generate()
-        UserDefaults.standard.set(currentRoom, forKey: Self.savedRoomKey)   // 存下,重启沿用这个新码
+        UserDefaults.standard.set(currentRoom, forKey: Self.savedRoomKey)   // save it so restarts reuse the new code
         relayConfig = relayConfig?.with(room: currentRoom)
         codeLabel.stringValue = currentRoom
     }
 
-    /// 按 `serving` 启停服务:开 → 连中转/起局域网监听;关 → 停服务(中转上无 Host 在场,连不上)。
-    /// 启动前先 stop() 彻底清理旧连接/channel,避免快速切换开关时新旧状态并存(竞态)。
+    /// Start/stop the service per `serving`: on → connect to relay / start LAN listener; off → stop (no Host on the relay, nobody can connect).
+    /// stop() first to fully clean up old connections/channels, so rapid toggling never leaves old and new state coexisting (race).
     private func applyServing() {
         server.stop()
         clientConnected = false
-        // 口令缺失(钥匙串读失败)时每次启服前重试一次;仍不行就不服务——绝不以空口令/明文运行。
+        // Passphrase missing (Keychain read failed): retry once before each start; if still missing, don't serve. Never run with an empty passphrase / in plaintext.
         if serving && !hasPairingSecret {
             loadPairingSecret()
             updateSecretDisplay()
@@ -696,7 +696,7 @@ final class HostController: NSObject {
         refreshStatus()
     }
 
-    /// 收到 Client 反馈(收帧 fps)→ 比本机发帧 fps,投递率喂控制器 → 改码率。仅 adaptive 开启时。
+    /// Client feedback (received fps) → compare with local sent fps, feed the delivery ratio to the controller → change bitrate. Only when adaptive is on.
     private func handleFeedback(clientFps: Double) {
         guard adaptive != nil else { return }
         let now = ProcessInfo.processInfo.systemUptime
@@ -705,16 +705,16 @@ final class HostController: NSObject {
         frameCountLock.lock(); let sent = sentFrameCount; sentFrameCount = 0; frameCountLock.unlock()
         guard elapsed > 0.2 else { return }
         let hostFps = Double(sent) / elapsed
-        guard hostFps > 1 else { return }   // 本机几乎没发(静止画面)→ 不调,避免误判拥塞
+        guard hostFps > 1 else { return }   // barely sent anything (static screen) → don't adjust, to avoid misreading it as congestion
         let ratio = min(1.0, clientFps / hostFps)
-        // 显式取出→mutate→写回:避免对可选 struct 用 ?. 调 mutating 方法时状态写不回的歧义。
+        // Explicit read → mutate → write back: avoids ambiguity where calling a mutating method via ?. on an optional struct might not write the state back.
         guard var controller = adaptive else { return }
         let newBitrate = controller.update(deliveryRatio: ratio)
         adaptive = controller
         encoder.updateBitRate(newBitrate)
     }
 
-    /// 状态行临时提示(数秒后恢复为当前连接状态)。
+    /// Temporary status-line notice (reverts to the current connection status after a few seconds).
     private var statusNoticeReset: DispatchWorkItem?
     private func showStatusNotice(_ text: String) {
         statusLabel.stringValue = text
@@ -727,7 +727,7 @@ final class HostController: NSObject {
     }
 
     private func refreshStatus() {
-        // 同步「对端在场」镜像给捕获/编码线程(所有 serving/clientConnected 变化都经过这里)。
+        // Sync the "peer present" mirror to the capture/encode threads (every serving/clientConnected change goes through here).
         setPeerActive(serving && clientConnected)
         updateCaptureDemand(active: serving && clientConnected)
         statusBar?.refreshIcon()

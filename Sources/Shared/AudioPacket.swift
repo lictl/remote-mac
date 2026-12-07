@@ -1,30 +1,31 @@
 import Foundation
 
-/// 网络就绪的音频帧包 —— 与 `VideoFramePacket` 复用同一条连接、同一套长度前缀分帧。
-/// Client 端按 4 字节 magic 区分音/视频(`ZKV1`=视频,`ZKA1`=音频)。
+/// Network-ready audio packet. Shares the connection and length-prefixed framing with `VideoFramePacket`.
+/// The client tells audio from video by the 4-byte magic (`ZKV1` = video, `ZKA1` = audio).
 ///
-/// 线格式(小端):
+/// Wire format (little-endian):
 /// `magic(4B "ZKA1") | pts(8B Int64) | sampleRate(4B UInt32) | channels(1B) | codec(1B)
-///  | frameCount(4B UInt32) | payload(其余全部字节)`
+///  | frameCount(4B UInt32) | payload(all remaining bytes)`
 ///
-/// - `codec=0`(pcmFloat32):payload = 交织 Float32 PCM,长度 == frameCount*channels*4(局域网/兜底)。
-/// - `codec=1`(aac):payload = 一个 AAC-LC 包压缩字节(变长),frameCount=1024(外网默认,省带宽)。
+/// - `codec=0` (pcmFloat32): payload = interleaved Float32 PCM, length == frameCount*channels*4 (LAN/fallback).
+/// - `codec=1` (aac): payload = one compressed AAC-LC packet (variable length), frameCount=1024 (WAN default, saves bandwidth).
 ///
-/// payload 取"头部之后的剩余全部字节"——因为整包已被 StreamFramer 长度前缀界定,无需再带 payload 长度。
+/// The payload is everything after the header: StreamFramer's length prefix already bounds the
+/// packet, so no separate payload length is needed.
 struct AudioPacket: Equatable {
     enum Codec: UInt8 { case pcmFloat32 = 0, aac = 1 }
 
-    /// 呈现时间戳,微秒。
+    /// Presentation timestamp in microseconds.
     let pts: Int64
-    /// 采样率(Hz),如 48000。
+    /// Sample rate in Hz, e.g. 48000.
     let sampleRate: UInt32
-    /// 声道数,如 2。
+    /// Channel count, e.g. 2.
     let channels: UInt8
-    /// 编码方式。
+    /// Codec.
     let codec: Codec
-    /// 本包样本帧数(PCM=实际帧数;AAC=1024)。
+    /// Sample frames in this packet (PCM = actual count; AAC = 1024).
     let frameCount: UInt32
-    /// 载荷:PCM 交织 Float32,或 AAC 压缩字节。
+    /// Payload: interleaved Float32 PCM, or compressed AAC bytes.
     let payload: Data
 
     static let magic: [UInt8] = [0x5A, 0x4B, 0x41, 0x31] // "ZKA1"
@@ -45,7 +46,7 @@ struct AudioPacket: Equatable {
 
     // MARK: - Decode
 
-    /// 任何越界 / magic 不符 / 未知 codec / PCM 长度对不上,一律返回 nil(绝不越界读、绝不崩溃)。
+    /// Returns nil on any out-of-bounds read, bad magic, unknown codec or PCM length mismatch (never reads past the end, never crashes).
     static func decode(_ data: Data) -> AudioPacket? {
         var r = AudioByteReader(data)
         guard let m = r.readBytes(4), Array(m) == magic else { return nil }
@@ -55,7 +56,8 @@ struct AudioPacket: Equatable {
         guard let codecRaw = r.readUInt8(), let codec = Codec(rawValue: codecRaw) else { return nil }
         guard let frames = r.readUInt32LE() else { return nil }
         guard let payload = r.readRemaining() else { return nil }
-        // PCM 长度自洽校验;AAC 变长,但设上限拒绝异常/损坏的超大包(AAC-LC 1024样本立体声至多~1.5KB)。
+        // PCM length must be self-consistent. AAC is variable, but cap it to reject bogus/corrupt
+        // oversized packets (1024 stereo AAC-LC samples are at most ~1.5KB).
         if codec == .pcmFloat32, payload.count != Int(frames) * Int(ch) * 4 { return nil }
         if codec == .aac, payload.count > 16384 { return nil }
         return AudioPacket(pts: Int64(bitPattern: ptsRaw), sampleRate: rate, channels: ch,
@@ -63,7 +65,7 @@ struct AudioPacket: Equatable {
     }
 }
 
-// MARK: - 小端写入辅助
+// MARK: - Little-endian write helpers
 
 private extension Data {
     mutating func appendLE(_ v: UInt32) {
@@ -76,7 +78,7 @@ private extension Data {
     }
 }
 
-// MARK: - 边界安全字节读取器(与 VideoFramePacket 同形,独立私有以免互相耦合)
+// MARK: - Bounds-safe byte reader (same shape as VideoFramePacket's, kept private and separate to avoid coupling)
 
 private struct AudioByteReader {
     private let data: Data
@@ -90,7 +92,7 @@ private struct AudioByteReader {
         let start = offset; let end = offset + count; offset = end
         return Data(data[start..<end])
     }
-    /// 读取剩余全部字节(可能为 0 字节,返回空 Data)。
+    /// Reads all remaining bytes (may be zero, returning an empty Data).
     mutating func readRemaining() -> Data? { readBytes(remaining) }
     mutating func readUInt8() -> UInt8? {
         guard remaining >= 1 else { return nil }

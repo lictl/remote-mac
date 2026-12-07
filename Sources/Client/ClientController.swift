@@ -1,87 +1,89 @@
 import AppKit
 import CoreMedia
 
-/// Client(控制端)委托。**两段式 UI**:
-/// 1) 启动先弹**小连接窗口**——输入远控码、点「连接」;
-/// 2) 连接后打开**大会话窗口**(远端画面,干净无叠层)。
-/// 关闭会话窗口 = 断开、回到连接窗口。
-/// 单 app 架构下由顶层 `AppDelegate`(角色选择)在选「控制端」后 `start()`;非 NSApplicationDelegate。
+/// Client (controller) delegate. **Two-stage UI**:
+/// 1) On start, show a **small connect window**: enter the remote code, click "Connect";
+/// 2) Once connected, open the **large session window** (remote picture, clean, no overlays).
+/// Closing the session window = disconnect and return to the connect window.
+/// In the single-app architecture, the top-level `AppDelegate` (role picker) calls `start()` after
+/// "Client" is chosen; this is not an NSApplicationDelegate.
 final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
-    // 连接窗口(小)
+    // Connect window (small)
     private var connectWindow: NSWindow!
     private var captionLabel: NSTextField!
     private var codeField: NSTextField!
-    /// 局域网:发现到的被控端列表(取代远控码输入框的位置)。
+    /// LAN: list of discovered hosts (takes the place of the remote-code field).
     private var hostPopup: NSPopUpButton!
     private let hostBrowser = HostBrowser()
     private var discoveredHosts: [DiscoveredHost] = []
-    /// 当前选中的被控端 ID(列表刷新时据此保持选择);记住上次连过的,下次预选。
+    /// ID of the selected host (keeps the selection across list refreshes); the last connected one is remembered and preselected next time.
     private var selectedHostID: String?
     private static let lastHostKey = "remotemac.lastHostID"
-    /// 本次连接的被控端 ID(认证成功后按它存口令)。nil = 外网。
+    /// Host ID for this connection attempt (the passphrase is stored under it after auth succeeds). nil = WAN.
     private var attemptHostID: String?
-    /// 配对口令输入(被控端窗口上显示;连上成功后存钥匙串,下次自动预填)。
+    /// Pairing passphrase input (shown in the host window; saved to the Keychain after a successful connection and prefilled next time).
     private var secretField: NSTextField!
     private var secretCaption: NSTextField!
     private var connectButton: NSButton!
     private var connectStatus: NSTextField!
     private var backButton: NSTextField!
-    /// 顶层 AppDelegate 注入:点「切换角色」时停掉本端、回到角色选择窗。
+    /// Injected by the top-level AppDelegate: on "Switch role", stop this side and return to the role picker.
     var onSwitchRole: (() -> Void)?
-    // 会话窗口(大)
+    // Session window (large)
     private var sessionWindow: NSWindow!
     private var controlView: RemoteControlView!
-    /// 会话窗口里居中的状态浮层:连接中/等待画面/未收到画面(被控端没开等)。收到首帧即隐藏。
+    /// Centered status overlay in the session window: connecting / waiting for picture / no picture (host not running, etc.). Hidden on the first frame.
     private var sessionStatus: NSTextField!
     private var firstFrameReceived = false
-    /// 中转报来的"被控端是否在线"(外网模式)。
+    /// Whether the host is online, as reported by the relay (WAN mode).
     private var peerOnline = false
-    /// 连上中转后,若 N 秒仍无画面 → 判定被控端可能不在线/没授权,给出排查提示。
+    /// After reaching the relay, if there's still no picture after N seconds → the host may be offline or lack permissions; show troubleshooting hints.
     private var noVideoTimer: Timer?
     private static let noVideoTimeout: TimeInterval = 3.5
 
-    /// 外网中转基配置(地址 + 口令);连接时以它为底 `with(room:)`。nil=局域网(无需码)。
+    /// Base WAN relay config (address + passphrase); each connection derives from it via `with(room:)`. nil = LAN (no code needed).
     private var relayConfigBase: RelayConfig?
-    /// 口令来自配置(REMOTEMAC_SECRET / relay.conf)→ 输入框禁用。
+    /// Passphrase comes from config (REMOTEMAC_SECRET / relay.conf) → the input field is disabled.
     private var secretFromConfig = false
-    /// 本次连接用的口令;认证成功后才写入钥匙串(输错的不存)。
+    /// Passphrase used for this attempt; written to the Keychain only after auth succeeds (wrong ones are not stored).
     private var attemptSecret: String?
-    /// 已发给被控端、尚未抬起的键/鼠标键。会话窗失焦/关闭时补发抬起(此后真实 keyUp 落在本机,被控端收不到)。
+    /// Keys/mouse buttons sent to the host and not yet released. When the session window loses focus or closes, send the releases (after that the real keyUp lands locally and the host never sees it).
     private var heldInput = HeldInputTracker()
-    /// 本次连接尝试中,传输层是否就绪过(TCP 连上了被控端/中转)。
-    /// 用于把超时失败分成两类:根本连不上 vs 连上了但收不到画面(口令不符/权限)。
+    /// Whether the transport became ready during this attempt (TCP reached the host/relay).
+    /// Splits timeouts into two cases: couldn't connect at all vs connected but no picture (wrong passphrase/permissions).
     private var sawTransportReady = false
     private let conn = ClientConnection()
     private let builder = HEVCSampleBufferBuilder()
     private let audioPlayer = AudioPlayer()
-    /// 系统键盘捕获 / 触控板手势捕获(CGEventTap,强引用:refcon 是 passUnretained(self),须比 tap 活得久)。
+    /// System keyboard capture / trackpad gesture capture (CGEventTap; held strongly: refcon is passUnretained(self), so they must outlive the tap).
     private let keyCapture = SystemKeyCapture()
     private let gestureCapture = GestureCapture()
     private var accessibilityTrusted = true
-    /// 剪贴板双向同步(纯文本)。
+    /// Two-way clipboard sync (plain text).
     private let clipboardSync = ClipboardSync()
-    /// 链路反馈:统计近 1s 收到的视频帧数,定时上报给 Host(供其自适应码率)。
+    /// Link feedback: counts video frames received in the last 1s and reports them to the host periodically (for adaptive bitrate).
     private let recvFrameLock = NSLock()
     private var recvFrameCount = 0
     private var feedbackTimer: Timer?
 
-    /// 连接阶段状态机:点「连接」→ `connecting`(留在小窗等待),拿到正向信号(被控端在线 / 收到首帧)
-    /// 才打开大会话窗;超时/失败 → 留在小窗直接报错,**绝不打开黑屏大窗**。
+    /// Connect-phase state machine: "Connect" → `connecting` (wait in the small window); the large session
+    /// window opens only on a positive signal (host online / first frame). Timeout/failure → report the
+    /// error in the small window; **never open a black session window**.
     private var connecting = false
     private var connectTimeoutTimer: Timer?
-    /// 本次连接是否收到过中转在线帧(用来区分失败原因:"被控端不在线" vs "连不上中转")。
+    /// Whether a relay presence frame arrived during this attempt (distinguishes "host offline" from "can't reach the relay").
     private var sawPeerPresence = false
     private static let connectTimeout: TimeInterval = 8
-    /// 会话中被控端掉线的宽限:超过它仍未恢复 → 判定被控端已退出,自动回连接窗(不卡在冻结画面)。
+    /// Grace period when the host drops mid-session: if it hasn't recovered by then → treat the host as gone and return to the connect window (instead of sitting on a frozen picture).
     private var peerLostTimer: Timer?
     private static let peerLostGrace: TimeInterval = 1.5
 
-    /// 启动控制端(由顶层 AppDelegate 在选角色后调用)。
+    /// Starts the client (called by the top-level AppDelegate after a role is chosen).
     func start() {
         buildConnectWindow()
         buildSessionWindow()
 
-        // 手势诊断模式:只跑被动探针,不连、不弹会话窗口。
+        // Gesture diagnostics mode: run only the passive probe; don't connect or open the session window.
         if ProcessInfo.processInfo.environment["REMOTEMAC_GESTURE_PROBE"] == "1" {
             _ = keyCapture.ensureAccessibility()
             setConnectStatus(String(localized: "🔬 Gesture diagnostics — follow the terminal prompts and send back the log"))
@@ -97,13 +99,13 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
         connectWindow.center()
         connectWindow.makeKeyAndOrderFront(nil)
-        // 首次使用(未存口令)先聚焦口令框;否则聚焦远控码。
+        // First use (no stored passphrase): focus the passphrase field; otherwise focus the remote code.
         let needsSecret = !secretFromConfig && secretField.stringValue.isEmpty
         connectWindow.makeFirstResponder(needsSecret || !codeField.isEnabled ? secretField : codeField)
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    // MARK: - 窗口构建
+    // MARK: - Window construction
 
     private func buildConnectWindow() {
         connectWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 130),
@@ -112,16 +114,16 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         connectWindow.isReleasedWhenClosed = false
         guard let content = connectWindow.contentView else { return }
 
-        // ‹ 切换角色(左上角,左缘与输入框对齐)
+        // ‹ Switch role (top-left, left edge aligned with the input field)
         backButton = makeLinkLabel(String(localized: "‹ Switch role"), target: self, action: #selector(switchRoleTapped))
         content.addSubview(backButton)
 
-        // 一行:远控码输入框(左)+「连接」按钮(右)
+        // One row: remote-code field (left) + "Connect" button (right)
         codeField = NSTextField(string: "")
         codeField.placeholderString = String(localized: "Room code")
         codeField.font = .monospacedSystemFont(ofSize: 16, weight: .bold)
         codeField.alignment = .center
-        codeField.delegate = self   // 回车连接靠 delegate(只在真按回车时触发,不会启动时自动连)
+        codeField.delegate = self   // Return-to-connect goes through the delegate (fires only on a real Return press, so it never auto-connects at launch)
         content.addSubview(codeField)
 
         hostPopup = NSPopUpButton(frame: .zero, pullsDown: false)
@@ -134,14 +136,14 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         connectButton.bezelStyle = .rounded
         content.addSubview(connectButton)
 
-        // 输入说明(放在输入框下方)
+        // Input caption (below the field)
         captionLabel = NSTextField(labelWithString: String(localized: "Enter the Host’s room code"))
         captionLabel.font = .systemFont(ofSize: 11)
         captionLabel.textColor = .secondaryLabelColor
         captionLabel.alignment = .left
         content.addSubview(captionLabel)
 
-        // 配对口令(被控端窗口上显示,首次填入后记住)
+        // Pairing passphrase (shown in the host window; remembered after first entry)
         secretField = NSTextField(string: "")
         secretField.placeholderString = String(localized: "Pairing secret")
         secretField.font = .monospacedSystemFont(ofSize: 13, weight: .medium)
@@ -153,10 +155,10 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         secretCaption.font = .systemFont(ofSize: 11)
         secretCaption.textColor = .secondaryLabelColor
         secretCaption.alignment = .left
-        secretCaption.lineBreakMode = .byTruncatingMiddle   // 含被控端名字的提示可能很长
+        secretCaption.lineBreakMode = .byTruncatingMiddle   // the hint includes the host's name and can be long
         content.addSubview(secretCaption)
 
-        // 状态/提示:多行自动换行,**仅在有内容时撑高窗口**(无内容时窗口保持紧凑)。
+        // Status/hint: multi-line with wrapping; **grows the window only when non-empty** (stays compact otherwise).
         connectStatus = NSTextField(wrappingLabelWithString: "")
         connectStatus.font = .systemFont(ofSize: 11)
         connectStatus.textColor = .secondaryLabelColor
@@ -167,10 +169,10 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         connectStatus.lineBreakMode = .byWordWrapping
         content.addSubview(connectStatus)
 
-        relayoutConnect(statusHeight: 0)   // 初始紧凑布局
+        relayoutConnect(statusHeight: 0)   // initial compact layout
     }
 
-    /// 紧凑布局:无提示时窗口最小;有提示(statusHeight>0)按需撑高。重排时保持窗口**顶边不动**(向下生长)。
+    /// Compact layout: minimal window with no hint; grows as needed when there is one (statusHeight>0). Relayout keeps the window's **top edge fixed** (grows downward).
     private func relayoutConnect(statusHeight: CGFloat) {
         let w: CGFloat = 360, padX: CGFloat = 20, btnW: CGFloat = 76
         let backH: CGFloat = 18, rowH: CGFloat = 28, capH: CGFloat = 14
@@ -181,12 +183,12 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         let contentH = topPad + backH + gapBackRow + rowH + gapRowCap + capH
             + gapCapRow2 + row2H + gapRowCap + capH + gapCapStatus + statusHeight + bottomPad
 
-        let topY = connectWindow.frame.maxY                 // 保持顶边不动
+        let topY = connectWindow.frame.maxY                 // keep the top edge fixed
         connectWindow.setContentSize(NSSize(width: w, height: contentH))
         connectWindow.setFrameOrigin(NSPoint(x: connectWindow.frame.origin.x, y: topY - connectWindow.frame.height))
 
         let backY = contentH - topPad - backH
-        backButton.frame = NSRect(x: padX, y: backY, width: 110, height: backH)   // 左缘与输入框精确对齐(label 无内边距)
+        backButton.frame = NSRect(x: padX, y: backY, width: 110, height: backH)   // left edge exactly aligned with the field (labels have no inset)
         let rowY = backY - gapBackRow - rowH
         let fieldW = w - padX - btnW - 8 - padX
         codeField.frame = NSRect(x: padX, y: rowY, width: fieldW, height: rowH)
@@ -201,7 +203,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         connectStatus.frame = NSRect(x: padX, y: cap2Y - gapCapStatus - statusHeight, width: w - padX - padX, height: statusHeight)
     }
 
-    /// 设状态文案并按内容高度撑高/收起窗口(空串=收起到紧凑)。所有状态展示统一走这里。
+    /// Sets the status text and grows/shrinks the window to fit (empty string = shrink to compact). All status display goes through here.
     private func setConnectStatus(_ text: String, color: NSColor = .secondaryLabelColor) {
         connectStatus.stringValue = text
         connectStatus.textColor = color
@@ -216,7 +218,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         relayoutConnect(statusHeight: h)
     }
 
-    /// 点「切换角色」:收起本端窗口,请求顶层回到角色选择(AppDelegate 负责 stop 本端)。
+    /// "Switch role": hide this side's windows and ask the top level to return to the role picker (AppDelegate stops this side).
     @objc private func switchRoleTapped() {
         connectWindow.orderOut(nil)
         sessionWindow.orderOut(nil)
@@ -234,7 +236,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         sessionWindow.contentView?.addSubview(controlView)
         controlView.onInput = { [weak self] event in self?.sendInput(event) }
 
-        // 居中状态浮层:无画面时给提示(连接中/等待/被控端没开等),收到首帧即隐藏。
+        // Centered status overlay: shows a hint while there's no picture (connecting / waiting / host not running, etc.); hidden on the first frame.
         let sw: CGFloat = 520, sh: CGFloat = 120
         sessionStatus = NSTextField(wrappingLabelWithString: "")
         sessionStatus.font = .systemFont(ofSize: 14, weight: .medium)
@@ -250,11 +252,11 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         sessionWindow.contentView?.addSubview(sessionStatus)
     }
 
-    // MARK: - 连接 / 会话切换
+    // MARK: - Connect / session transitions
 
     @objc private func connectTapped() {
-        if connecting { cancelConnecting(); return }   // 连接中再点同一按钮 = 取消
-        guard !sessionWindow.isVisible else { return }   // 已在会话不处理
+        if connecting { cancelConnecting(); return }   // clicking the same button while connecting = cancel
+        guard !sessionWindow.isVisible else { return }   // ignore if already in a session
         guard let secret = resolveSecret() else {
             showConnectError(String(localized: "Enter the pairing secret (shown in the Host window)"))
             connectWindow.makeFirstResponder(secretField)
@@ -263,15 +265,15 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         attemptSecret = secret
         attemptHostID = nil
         let keys = PairingKeys(secret: secret)
-        if let base = relayConfigBase {   // 外网
-            let code = RoomCode.normalize(codeField.stringValue)   // 去空格 + 转大写,避免大小写不匹配
+        if let base = relayConfigBase {   // WAN
+            let code = RoomCode.normalize(codeField.stringValue)   // strip spaces + uppercase to avoid case mismatches
             guard !code.isEmpty else { showConnectError(String(localized: "Enter a room code")); return }
             codeField.stringValue = code
-            UserDefaults.standard.set(code, forKey: "remotemac.lastRoom")   // 记住,下次预填
+            UserDefaults.standard.set(code, forKey: "remotemac.lastRoom")   // remember it to prefill next time
             beginConnecting()
-            conn.reconnect(to: base.with(room: code), keys: keys)   // 首次连接/换房间统一走 reconnect
+            conn.reconnect(to: base.with(room: code), keys: keys)   // first connect and room changes both go through reconnect
             startFeedbackTimer()
-        } else {                          // 局域网:只连用户选中的那一台
+        } else {                          // LAN: connect only to the host the user selected
             guard let host = selectedHost else {
                 showConnectError(String(localized: "No Host found on the local network yet. Make sure RemoteMac is open in Host mode on the other Mac and that both are on the same network."))
                 return
@@ -281,17 +283,18 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             beginConnecting()
             conn.connect(to: host.endpoint, keys: keys)
         }
-        // 注意:此处**不**直接 openSession()。会话窗只在**认证成功**(onSessionReady)或收到首帧后才开;
-        // 失败则 connectTimedOut() / onAuthFailed 留在小窗报错。
+        // Note: do **not** call openSession() here. The session window opens only after **auth succeeds**
+        // (onSessionReady) or the first frame arrives; on failure, connectTimedOut() / onAuthFailed report
+        // the error in the small window.
     }
 
-    // MARK: - 局域网被控端列表
+    // MARK: - LAN host list
 
     private var selectedHost: DiscoveredHost? {
         discoveredHosts.first { $0.id == selectedHostID }
     }
 
-    /// 列表变化(主线程):重建菜单,尽量保持当前选择;否则预选上次连过的;否则第一台。
+    /// List changed (main thread): rebuild the menu, keeping the current selection if possible; else preselect the last connected host; else the first.
     private func hostsChanged(_ hosts: [DiscoveredHost]) {
         discoveredHosts = hosts
         hostPopup.removeAllItems()
@@ -318,7 +321,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         selectHost(discoveredHosts[index].id)
     }
 
-    /// 选中某台被控端;选择**变化**时预填它的配对口令(没存过就清空,免得拿别台的口令去试)。
+    /// Selects a host; when the selection **changes**, prefill its pairing passphrase (clear it if none is stored, so we don't try another host's passphrase).
     private func selectHost(_ id: String) {
         guard id != selectedHostID else { return }
         selectedHostID = id
@@ -331,28 +334,28 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         }
     }
 
-    /// 某台被控端已存的口令。`fallback`:没有按被控端存过时,回落到旧版本存的单一条目(升级迁移)。
+    /// Stored passphrase for a host. `fallback`: if nothing is stored for that host, fall back to the single entry older versions saved (upgrade migration).
     private static func storedSecret(forHost id: String, fallback: Bool) -> String? {
         if let s = try? PairingStore.load(.client(forHost: id)) { return s }
         return fallback ? (try? PairingStore.load(.client)) : nil
     }
 
-    /// 配置口令优先;否则用输入框(规范化后非空才算)。
+    /// The configured passphrase wins; otherwise use the input field (only if non-empty after canonicalization).
     private func resolveSecret() -> String? {
         if secretFromConfig { return PairingSecret.configured() }
         let raw = secretField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         return PairingSecret.canonical(raw).isEmpty ? nil : raw
     }
 
-    // MARK: - 输入转发 / 防卡键
+    // MARK: - Input forwarding / stuck-key prevention
 
-    /// 所有发往被控端的输入都经这里(主线程):记账"按住"的键,便于失焦时补发抬起。
+    /// All input to the host goes through here (main thread): tracks held keys so releases can be sent on focus loss.
     private func sendInput(_ event: InputEvent) {
         heldInput.record(event)
         conn.send(event)
     }
 
-    /// 补发所有仍按着的键/鼠标键的抬起(会话窗失焦、app 切走、会话结束时)。
+    /// Sends releases for all keys/mouse buttons still held (on session window focus loss, app switch, or session end).
     @objc private func releaseHeldInput() {
         for event in heldInput.releaseAll() { conn.send(event) }
     }
@@ -362,7 +365,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         releaseHeldInput()
     }
 
-    /// 进入"连接中"状态:禁用按钮、起超时计时,清空上次画面状态。
+    /// Enters the "connecting" state: turns the button into Cancel, starts the timeout timer, and clears the previous picture state.
     private func beginConnecting() {
         connecting = true
         firstFrameReceived = false
@@ -370,9 +373,9 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         sawPeerPresence = false
         sawTransportReady = false
         controlView.clear()
-        connectButton.isEnabled = true       // 连接中保持可点 → 充当「取消」
+        connectButton.isEnabled = true       // stays clickable while connecting → acts as "Cancel"
         connectButton.title = String(localized: "Cancel")
-        hostPopup.isEnabled = false   // 连接中不可换被控端
+        hostPopup.isEnabled = false   // can't change host while connecting
         if relayConfigBase != nil {
             setConnectStatus(String(localized: "Connecting…"))
         } else {
@@ -385,7 +388,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         }
     }
 
-    /// 超时仍未拿到正向信号 → 按"为什么没连上"给定向失败提示,留在小窗。
+    /// Timed out without a positive signal → show a targeted failure hint based on why it failed, staying in the small window.
     private func connectTimedOut() {
         guard connecting else { return }
         let reason: String
@@ -404,7 +407,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         failConnect(reason)
     }
 
-    /// 连接中点「取消」:停止本次连接尝试,回到空闲(可重新输码再连)。
+    /// "Cancel" while connecting: stop this attempt and return to idle (the user can enter a code and connect again).
     private func cancelConnecting() {
         conn.stop()
         feedbackTimer?.invalidate(); feedbackTimer = nil
@@ -412,7 +415,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         setConnectStatus(String(localized: "Cancelled"))
     }
 
-    /// 连接失败:停连接、复位按钮、红字报错(留在小窗,不开会话窗)。
+    /// Connection failed: stop the connection, reset the button, show the error in red (stay in the small window; don't open the session window).
     private func failConnect(_ reason: String) {
         conn.stop()
         feedbackTimer?.invalidate(); feedbackTimer = nil
@@ -424,7 +427,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         setConnectStatus(text, color: .systemRed)
     }
 
-    /// 退出"连接中"状态(成功开会话或失败都调):复位按钮、停超时计时。
+    /// Leaves the "connecting" state (called on both success and failure): resets the button and stops the timeout timer.
     private func endConnecting() {
         connecting = false
         hostPopup.isEnabled = !discoveredHosts.isEmpty
@@ -433,7 +436,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         connectButton.title = String(localized: "Connect")
     }
 
-    /// 在远控码输入框里按回车 = 点连接。只在真实回车键时触发,故不会启动自动连(不像默认按钮 keyEquivalent)。
+    /// Return in the remote-code field = click Connect. Fires only on a real Return press, so it never auto-connects at launch (unlike a default-button keyEquivalent).
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if commandSelector == #selector(NSResponder.insertNewline(_:)) {
             connectTapped()
@@ -442,8 +445,8 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         return false
     }
 
-    /// 打开大会话窗——**仅在连接中拿到正向信号时触发一次**(被控端在线 / 收到首帧)。
-    /// `endConnecting()` 后 `connecting=false`,二次触发即 no-op(幂等)。
+    /// Opens the large session window, **only once, on a positive signal while connecting** (host online / first frame).
+    /// After `endConnecting()`, `connecting=false`, so a second call is a no-op (idempotent).
     private func openSession() {
         guard connecting else { return }
         endConnecting()
@@ -452,11 +455,11 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         sessionWindow.makeKeyAndOrderFront(nil)
         sessionWindow.makeFirstResponder(controlView)
         NSApp.activate(ignoringOtherApps: true)
-        updateSessionOverlay()                       // 据已知状态显示"接收画面…"/已出画面则隐藏
+        updateSessionOverlay()                       // show "receiving picture…" based on known state, or hide if the picture is already up
         if !firstFrameReceived { startNoVideoTimer() }
     }
 
-    /// 据"是否已出画面 / 被控端是否在线"刷新浮层。
+    /// Refreshes the overlay based on whether the picture is up and whether the host is online.
     private func updateSessionOverlay() {
         guard sessionStatus != nil else { return }
         if firstFrameReceived { sessionStatus.isHidden = true; return }
@@ -471,7 +474,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         }
     }
 
-    /// 连上后若 N 秒仍无画面:被控端"在线却收不到画面"= 多半权限/口令问题,给定向提示。
+    /// If there's still no picture N seconds after connecting: host "online but no picture" = most likely a permission/passphrase issue; show a targeted hint.
     private func startNoVideoTimer() {
         noVideoTimer?.invalidate()
         noVideoTimer = Timer.scheduledTimer(withTimeInterval: ClientController.noVideoTimeout, repeats: false) { [weak self] _ in
@@ -480,7 +483,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         }
     }
 
-    /// 收到首帧 → 隐藏浮层(在主线程调)。
+    /// First frame received → hide the overlay (call on the main thread).
     private func onFirstVideoFrame() {
         guard !firstFrameReceived else { return }
         firstFrameReceived = true
@@ -488,10 +491,10 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         sessionStatus.isHidden = true
     }
 
-    /// 会话窗口被用户关闭 → 断开,回到连接窗口(不退出 app)。
+    /// User closed the session window → disconnect and return to the connect window (don't quit the app).
     func windowWillClose(_ notification: Notification) {
         guard (notification.object as? NSWindow) === sessionWindow else { return }
-        // 用退出会话前的状态给连接窗口一个有意义的提示(被控端是否在线),而非笼统的"已断开"。
+        // Use the pre-teardown state to give the connect window a meaningful hint (is the host online?) rather than a generic "disconnected".
         let lastStatus = firstFrameReceived ? "" : (peerOnline ? String(localized: "The Host is online but no picture arrived (check Screen Recording / the pairing secret)") : String(localized: "The Host is offline"))
         teardownSession()
         setConnectStatus(lastStatus)
@@ -499,8 +502,9 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         connectWindow.makeFirstResponder(codeField)
     }
 
-    /// 被控端掉线(被动退出):停连接、回连接窗、给出原因——而非卡在冻结画面。
-    /// 由 peerLostTimer(外网 presence=false 宽限后)/ 局域网直连断开 触发。
+    /// Host dropped (passive exit): stop the connection, return to the connect window, and show the reason,
+    /// instead of sitting on a frozen picture.
+    /// Triggered by peerLostTimer (WAN, after the presence=false grace period) or a LAN direct-connection drop.
     private func leaveSession(reason: String) {
         teardownSession()
         sessionWindow.orderOut(nil)
@@ -510,11 +514,11 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    /// 统一清理会话相关连接/计时/播放与状态(回到干净的"未连接")。
-    /// 本次会话是否已按画面比例调整过窗口(每次会话只调一次,之后尊重用户手动缩放)。
+    /// Cleans up session connections/timers/playback/state in one place (back to a clean "not connected").
+    /// Whether the window was already sized to the picture's aspect ratio this session (once per session; after that, respect manual resizing).
     private var windowSizedToVideo = false
 
-    /// 首帧到达后把会话窗调成画面的宽高比(最大占当前屏幕可见区域的 85%),避免等比适配时出现大黑边。
+    /// On the first frame, size the session window to the picture's aspect ratio (at most 85% of the screen's visible area) to avoid large black bars when aspect-fitting.
     private func sizeWindowToVideoIfNeeded() {
         guard !windowSizedToVideo, !RemoteControlView.fillHeightMode,
               controlView.videoSize.width > 0, controlView.videoSize.height > 0,
@@ -532,7 +536,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
     private func teardownSession() {
         windowSizedToVideo = false
-        releaseHeldInput()   // 先补发抬起(链路还在时尽量送达;被控端会话结束时也会自行释放)
+        releaseHeldInput()   // send releases first (best effort while the link is still up; the host also releases them when the session ends)
         conn.stop()
         feedbackTimer?.invalidate(); feedbackTimer = nil
         noVideoTimer?.invalidate(); noVideoTimer = nil
@@ -544,7 +548,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         peerOnline = false
     }
 
-    /// 会话中被控端 presence 掉为离线 → 起宽限计时;期内未恢复(对方真退出/刷新码)即回连接窗。
+    /// Host presence went offline mid-session → start the grace timer; if it doesn't recover in time (host really quit or refreshed its code), return to the connect window.
     private func startPeerLostTimer() {
         peerLostTimer?.invalidate()
         peerLostTimer = Timer.scheduledTimer(withTimeInterval: ClientController.peerLostGrace, repeats: false) { [weak self] _ in
@@ -553,10 +557,11 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         }
     }
 
-    // MARK: - 连接回调 / 捕获
+    // MARK: - Connection callbacks / capture
 
-    /// 连接回调(内部队列上)→ 主线程。记下回调所属的那一轮尝试,到主线程时若用户已取消/重连则丢弃,
-    /// 防止上一轮迟到的"认证成功/断开"作用到新一轮连接上。
+    /// Connection callback (on the internal queue) → main thread. Records which attempt the callback belongs
+    /// to and drops it on the main thread if the user has since cancelled/reconnected, so a late
+    /// "auth succeeded/disconnected" from the previous attempt can't affect the new one.
     private func onMainIfCurrent(_ body: @escaping () -> Void) {
         let epoch = conn.callbackEpoch
         DispatchQueue.main.async { [weak self] in
@@ -569,26 +574,26 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         conn.onStateChange = { [weak self] text in
             self?.onMainIfCurrent { self?.setConnectStatus(text) }
         }
-        // 传输层就绪(TCP 连上被控端/中转)——记下,供超时报错区分"连不上"与"连上但收不到画面"。
+        // Transport ready (TCP reached the host/relay): record it so the timeout error can tell "can't connect" from "connected but no picture".
         conn.onReady = { [weak self] in
             self?.onMainIfCurrent { self?.sawTransportReady = true }
         }
-        // 认证成功 = 正向信号:开会话窗;口令正确 → 存钥匙串(下次预填)。
+        // Auth succeeded = positive signal: open the session window; passphrase is correct → save it to the Keychain (prefill next time).
         conn.onSessionReady = { [weak self] in
             self?.onMainIfCurrent {
                 guard let self else { return }
                 if !self.secretFromConfig, let secret = self.attemptSecret {
-                    // 局域网按被控端 ID 存(多台被控端各记各的);外网存单一条目。
+                    // LAN stores per host ID (each host has its own); WAN stores a single entry.
                     let account: PairingStore.Account = self.attemptHostID.map { .client(forHost: $0) } ?? .client
                     if (try? PairingStore.load(account)) != secret { PairingStore.save(secret, account) }
-                    if self.relayConfigBase == nil { self.hostsChanged(self.discoveredHosts) }   // 刷新"已配对"标记
+                    if self.relayConfigBase == nil { self.hostsChanged(self.discoveredHosts) }   // refresh the "Paired" marks
                 }
                 self.peerOnline = true
                 self.openSession()
                 self.updateSessionOverlay()
             }
         }
-        // 认证失败(口令不符 / 中转拒绝令牌):连接中 → 小窗报错;会话中 → 回小窗。重连已停,不会无限重试。
+        // Auth failed (wrong passphrase / relay rejected the token): while connecting → error in the small window; in session → back to the small window. Reconnect is already stopped, so no endless retries.
         conn.onAuthFailed = { [weak self] reason in
             self?.onMainIfCurrent {
                 guard let self else { return }
@@ -600,9 +605,9 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
                 }
             }
         }
-        // 中转报来被控端在线状态。驱动三件事:
-        //  ① 连接中 + 在线 → 打开会话窗(正向信号);② 连接中 + 不在线 → 留在小窗等待;
-        //  ③ 会话中 + 掉线 → 起宽限,超时回连接窗(被控端退出);④ 会话中 + 恢复在线 → 取消宽限、续播。
+        // Host presence reported by the relay. Drives these cases:
+        //  (1) connecting + online → open the session window (positive signal); (2) connecting + offline → wait in the small window;
+        //  (3) in session + dropped → start the grace timer, return to the connect window on timeout (host quit); (4) in session + back online → cancel the grace timer and resume.
         conn.onPeerPresence = { [weak self] present in
             self?.onMainIfCurrent {
                 guard let self else { return }
@@ -610,7 +615,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
                 self.peerOnline = present
                 if present {
                     self.peerLostTimer?.invalidate(); self.peerLostTimer = nil
-                    // 在线只代表对端在中转上;开会话窗要等认证成功(onSessionReady)。
+                    // Online only means the peer is on the relay; opening the session window waits for auth success (onSessionReady).
                     if self.connecting { self.setConnectStatus(String(localized: "The Host is online, verifying the pairing secret…")); return }
                     self.updateSessionOverlay()
                 } else {
@@ -618,7 +623,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
                         self.setConnectStatus(String(localized: "The Host isn’t online yet, waiting for it…"))
                     } else if self.sessionWindow.isVisible {
                         self.firstFrameReceived = false
-                        self.controlView.clear()           // 不残留冻结画面
+                        self.controlView.clear()           // don't leave a frozen picture
                         self.sessionStatus.isHidden = false
                         self.sessionStatus.stringValue = String(localized: "The Host disconnected…")
                         self.startPeerLostTimer()
@@ -634,13 +639,13 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
                 self.firstFrameReceived = false
                 self.controlView.clear()
                 if self.relayConfigBase == nil {
-                    // 局域网:直连断开 = 被控端没了(无中转可重连)。
+                    // LAN: direct connection dropped = host is gone (no relay to reconnect through).
                     self.peerOnline = false
                     if self.sessionWindow.isVisible { self.leaveSession(reason: String(localized: "The Host disconnected")) }
-                    // 局域网连接中找不到被控端不会触发本回调,由 connectTimedOut 兜底。
+                    // On LAN, failing to find the host while connecting doesn't trigger this callback; connectTimedOut covers it.
                 } else {
-                    // 外网:我与中转的链路断了 → 中转 2s 自动重连;**不动 peerOnline**——
-                    // 被控端在不在只由 presence 帧判定(链路断≠对端退出),重连后会重发 presence 校正。
+                    // WAN: our link to the relay dropped → auto-reconnect to the relay after 2s; **leave peerOnline alone**.
+                    // Host presence is decided only by presence frames (link down ≠ peer quit); the relay resends presence after reconnecting.
                     if self.sessionWindow.isVisible {
                         self.sessionStatus.isHidden = false
                         self.sessionStatus.stringValue = String(localized: "Connection lost, reconnecting…")
@@ -654,19 +659,19 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         }
         conn.onPacket = { [weak self] packet in
             guard let self else { return }
-            // 收到即回执(在连接队列上,不等主线程):Host 据此判断链路是否在排队、该不该跳帧。
+            // Ack on receipt (on the connection queue, without waiting for the main thread): the host uses this to detect queuing on the link and decide whether to skip frames.
             self.conn.sendFrameAck(pts: packet.pts)
             self.recvFrameLock.lock(); self.recvFrameCount += 1; self.recvFrameLock.unlock()
             guard let sample = self.builder.build(from: packet) else {
-                // 解不出画面(中途加入还没等到关键帧 / 丢包失序)→ 主动要一个关键帧(已限频 0.5s),
-                // 画面恢复从"等关键帧间隔"变"下一帧"。
+                // Can't decode (joined mid-stream before a keyframe / packet loss or reordering) → request a keyframe
+                // (rate-limited to 0.5s), so recovery takes one frame instead of a full keyframe interval.
                 self.conn.requestKeyframe()
-                NSLog("[RemoteMac-Client] 重建 CMSampleBuffer 失败(pts=\(packet.pts), key=\(packet.isKeyframe)),已请求关键帧")
+                NSLog("[RemoteMac-Client] Failed to rebuild CMSampleBuffer (pts=\(packet.pts), key=\(packet.isKeyframe)); requested a keyframe")
                 return
             }
             self.onMainIfCurrent {
-                self.onFirstVideoFrame()        // 标记已出画面 + 隐藏浮层
-                self.openSession()              // 幂等:连接中收到首帧 = 正向信号 → 开窗;已在会话则 no-op
+                self.onFirstVideoFrame()        // mark picture as up + hide the overlay
+                self.openSession()              // idempotent: first frame while connecting = positive signal → open the window; no-op if already in session
                 self.controlView.enqueue(sample)
                 self.sizeWindowToVideoIfNeeded()
             }
@@ -674,11 +679,11 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     }
 
     private func setupCaptures() {
-        // 剪贴板双向同步。
+        // Two-way clipboard sync.
         clipboardSync.onLocalChange = { [weak self] text in self?.conn.sendClipboard(text) }
         clipboardSync.start()
 
-        // 系统键盘 / 手势捕获(仅会话窗口聚焦时消费转发)。
+        // System keyboard / gesture capture (consumed and forwarded only while the session window is focused).
         accessibilityTrusted = keyCapture.ensureAccessibility()
         if !accessibilityTrusted {
             setConnectStatus(String(localized: "Tip: to pass keyboard shortcuts through, grant Accessibility in System Settings › Privacy & Security, then restart"))
@@ -690,7 +695,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         gestureCapture.shouldCapture = { [weak self] in self?.isRemoteActive ?? false }
         gestureCapture.onSwitchSpace = { [weak self] left in self?.sendInput(.switchSpace(left: left)) }
         gestureCapture.onVerticalGesture = { [weak self] up in self?.sendInput(.missionControl(up: up)) }
-        // app 切走(Cmd+Tab 被 tap 吃掉,但点 Dock/通知等仍会切走)→ 补发抬起。
+        // App switched away (the tap swallows Cmd+Tab, but clicking the Dock/notifications etc. still switches) → send releases.
         NotificationCenter.default.addObserver(self, selector: #selector(releaseHeldInput),
                                                name: NSApplication.didResignActiveNotification, object: nil)
         gestureCapture.start()
@@ -708,10 +713,10 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             secretField.stringValue = (try? PairingStore.load(.client)) ?? ""
         }
         if let relay = RelayConfig.load() {
-            NSLog("[RemoteMac] Client 外网模式 → 中转 %@:%d(端到端加密)", relay.host, Int(relay.port))
+            NSLog("[RemoteMac] Client WAN mode → relay %@:%d (end-to-end encrypted)", relay.host, Int(relay.port))
             relayConfigBase = relay
             captionLabel.stringValue = String(localized: "Enter the Host’s room code")
-            // 远控码是动态的(被控端窗口上显示):预填上次连过的;配置固定了码(REMOTEMAC_ROOM)则用它。
+            // The remote code is dynamic (shown in the host window): prefill the last one used; if config pins a code (REMOTEMAC_ROOM), use that.
             let lastUsed = UserDefaults.standard.string(forKey: "remotemac.lastRoom") ?? ""
             codeField.stringValue = relay.room.isEmpty ? lastUsed : relay.room
         } else {
@@ -726,7 +731,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         }
     }
 
-    // MARK: - 杂项
+    // MARK: - Misc
 
     private func startFeedbackTimer() {
         guard feedbackTimer == nil else { return }
@@ -739,14 +744,14 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         conn.sendFeedback(fps: Double(n))
     }
 
-    /// 远程控制是否「激活」:app 在最前、**会话窗口**为 key、且画面视图是第一响应者。
-    /// 最后一条很关键:在连接窗口输码时第一响应者是输入框,此时不消费键盘。
+    /// Whether remote control is "active": the app is frontmost, the **session window** is key, and the video view is first responder.
+    /// The last condition matters: while typing a code in the connect window the field is first responder, so the keyboard isn't consumed.
     private var isRemoteActive: Bool {
         guard NSApp.isActive, sessionWindow?.isKeyWindow ?? false else { return false }
         return sessionWindow?.firstResponder === controlView
     }
 
-    /// 停止(由顶层 AppDelegate 在退出时调用)。
+    /// Stops everything (called by the top-level AppDelegate on quit).
     func stop() {
         keyCapture.stop()
         gestureCapture.stop()
@@ -758,6 +763,6 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         hostBrowser.stop()
         conn.stop()
     }
-    /// 控制端非常驻:关连接窗口=退出 app(关会话窗口只是回连接窗口,见 windowWillClose)。
+    /// The client isn't resident: closing the connect window = quit the app (closing the session window just returns to the connect window; see windowWillClose).
     var staysResidentOnWindowClose: Bool { false }
 }

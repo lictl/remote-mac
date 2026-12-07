@@ -1,47 +1,47 @@
 import Network
 import Foundation
 
-/// Host 端网络服务(局域网 Bonjour 监听 / 外网出站连中转),承载协议 v2(见 SecureChannel.swift)。
+/// Host-side network service (LAN Bonjour listener / outbound WAN connection to the relay), speaking protocol v2 (see SecureChannel.swift).
 ///
-/// ## 先认证,后生效
-/// 每条连接都是一个 `Link`:收到 HELLO → 回 CHALLENGE → 验 CONFIRM 通过才成为**活动会话**。
-/// 未认证的连接既不能注入输入,也不能顶掉现有会话;口令不符直接断开(局域网)。
-/// 新会话认证成功后才替换旧会话(同一控制端重连 / 换一台已配对的控制端)。
+/// ## Authenticate first, then take effect
+/// Each connection is a `Link`: on HELLO → reply CHALLENGE → only after CONFIRM verifies does it become the **active session**.
+/// Unauthenticated connections can neither inject input nor displace the current session; a wrong passphrase disconnects (LAN).
+/// A new session replaces the old one only after it authenticates (same controller reconnecting / switching to another paired controller).
 ///
-/// ## 线程
-/// 除 `activeSession`(发送线程也读,锁保护)外,所有可变状态只在内部串行队列上读写;
-/// 所有回调都在内部队列上触发。
+/// ## Threading
+/// Apart from `activeSession` (also read by sending threads, lock-protected), all mutable state is read and written only on the
+/// internal serial queue. All callbacks fire on the internal queue.
 final class HostServer {
-    /// 已认证会话开始(控制端可用)。
+    /// An authenticated session started (controller usable).
     var onSessionStarted: (() -> Void)?
-    /// 活动会话结束(断开/被替换/对端离线/stop)。上层应在此释放被控端上"按住"的键。
+    /// The active session ended (disconnect / replaced / peer offline / stop). The owner should release keys "held" on the host here.
     var onSessionEnded: (() -> Void)?
     var onInputEvent: ((InputEvent) -> Void)?
     var onClipboard: ((String) -> Void)?
-    /// 控制端链路反馈(近 1s 收帧 fps),供自适应码率。
+    /// Controller link feedback (frames received in the last 1s, as fps), for adaptive bitrate.
     var onFeedback: ((Double) -> Void)?
-    /// 控制端关键帧请求(ZKKR)。
+    /// Controller keyframe request (ZKKR).
     var onKeyframeRequest: (() -> Void)?
-    /// 中转拒绝本端加入(房间令牌不符:远控码被另一对设备占用)。仅外网模式。
+    /// The relay refused to let us join (room token mismatch: the room code is taken by another device pair). WAN mode only.
     var onRelayRejected: (() -> Void)?
-    /// 有连接因配对口令不符被拒(仅日志/提示用)。
+    /// A connection was refused because of a wrong pairing passphrase (for logging/notices only).
     var onAuthFailed: (() -> Void)?
-    /// 视频链路刚从排队中恢复、且期间跳过过帧 → 上层应立即补发最新画面。
+    /// The video link just recovered from backlog and frames were skipped meanwhile → the owner should resend the latest frame now.
     var onVideoBacklogCleared: (() -> Void)?
 
-    /// 基于控制端帧回执的发送节流(见 FrameAck.swift)。
+    /// Send pacing based on the controller's frame acks (see FrameAck.swift).
     let videoPacer = VideoPacer()
 
-    /// 链路正在排队 → 跳过编码这一帧(捕获线程调用)。
+    /// The link is backlogged → skip encoding this frame (called from the capture thread).
     func shouldSkipVideoFrame() -> Bool { videoPacer.shouldSkip() }
 
-    /// 一条连接及其协议状态(仅内部队列访问)。
+    /// One connection and its protocol state (internal queue only).
     private final class Link {
         let conn: NWConnection
         let isRelay: Bool
         var framer = StreamFramer()
         var pending: HostHandshake?
-        /// 对端地址(局域网未认证连接按来源限额用)。
+        /// Peer address (used for per-source limits on unauthenticated LAN connections).
         var remoteHost: String {
             if case .hostPort(let host, _) = conn.endpoint { return "\(host)" }
             return "\(conn.endpoint)"
@@ -56,18 +56,18 @@ final class HostServer {
     private var relayLink: Link?
     private var lanLinks: [Link] = []
 
-    /// 未认证局域网连接的上限(防资源耗尽):总数与单个来源地址。满了就**挤掉最老的**未认证连接,
-    /// 而不是拒绝新来的——否则同网攻击者挂几条空连接就能把真正的控制端挡在门外。
+    /// Limits on unauthenticated LAN connections (against resource exhaustion): total and per source address. When full, **evict the oldest**
+    /// unauthenticated connection instead of refusing the new one; otherwise an attacker on the same network could lock out the real controller with a few idle connections.
     private static let maxPendingLinks = 8
     private static let maxPendingPerHost = 2
     private static let handshakeTimeout: TimeInterval = 10
     private static let relayRetryDelay: TimeInterval = 2
-    /// 被中转以令牌不符拒绝后放慢重试(房间被占用时不必每 2s 敲一次门)。
+    /// After the relay rejects us for a token mismatch, retry more slowly (no need to knock every 2s while the room is taken).
     private static let relayRejectedRetryDelay: TimeInterval = 15
     private var relayWasRejected = false
 
-    /// 活动会话:写在内部队列,读还来自编码/音频/主线程(发送)。锁保护;读出的元组在锁外使用是安全的
-    /// (Link.conn 为 let,SecureSession 自带锁)。
+    /// Active session: written on the internal queue, but also read from the encode/audio/main threads (sending). Lock-protected; using the
+    /// tuple outside the lock is safe (Link.conn is a let, SecureSession has its own lock).
     private let activeLock = NSLock()
     private var _active: (link: Link, session: SecureSession)?
     private var active: (link: Link, session: SecureSession)? {
@@ -75,17 +75,17 @@ final class HostServer {
         set { activeLock.lock(); _active = newValue; activeLock.unlock() }
     }
 
-    // MARK: - 启停
+    // MARK: - Start/stop
 
-    /// 局域网:Bonjour 广播 `_remotemac._tcp` 并接受连接。线程安全(工作体在内部队列)。
+    /// LAN: advertise `_remotemac._tcp` over Bonjour and accept connections. Thread-safe (work runs on the internal queue).
     func start(serviceName: String = HostIdentity.displayName, hostID: String = HostIdentity.id, keys: PairingKeys) {
         queue.async { [weak self] in
             guard let self else { return }
             self.keys = keys
             let tcp = NWProtocolTCP.Options()
-            tcp.noDelay = true   // 关闭 Nagle:小包立即发,避免实时流"攒包→突发"
+            tcp.noDelay = true   // disable Nagle: send small packets immediately, avoiding "batch → burst" in the real-time stream
             guard let listener = try? NWListener(using: NWParameters(tls: nil, tcp: tcp)) else {
-                NSLog("[RemoteMac] HostServer 启动失败:无法创建 NWListener")
+                NSLog("[RemoteMac] HostServer failed to start: could not create NWListener")
                 return
             }
             listener.service = NWListener.Service(name: serviceName, type: LANService.type, domain: nil,
@@ -96,7 +96,7 @@ final class HostServer {
         }
     }
 
-    /// 外网:出站连中转(断线 2s 重连)。线程安全(工作体在内部队列)。
+    /// WAN: outbound connection to the relay (reconnects 2s after a drop). Thread-safe (work runs on the internal queue).
     func startRelay(_ config: RelayConfig, keys: PairingKeys) {
         queue.async { [weak self] in
             guard let self else { return }
@@ -107,13 +107,13 @@ final class HostServer {
         }
     }
 
-    /// 停止监听与所有连接,结束活动会话。刻意**强捕获 self**:上层 stop 后可能立刻释放本对象,
-    /// 弱捕获会跳过清理 → 连接/监听泄漏。
-    /// `waitUntilDone`:退出/切换角色时用,保证会话结束回调(释放按住的键)在返回前已执行。
-    /// 仅可从非内部队列调用(主线程)。
+    /// Stops listening and all connections and ends the active session. Deliberately captures self **strongly**: the owner may release this
+    /// object right after stop, and a weak capture would skip cleanup → leaked connections/listener.
+    /// `waitUntilDone`: used on quit/role switch so the session-ended callback (releasing held keys) has run before returning.
+    /// Call only from outside the internal queue (main thread).
     func stop(waitUntilDone: Bool = false) {
         let work = {
-            self.relayConfig = nil   // 停止外网重连循环
+            self.relayConfig = nil   // stop the WAN reconnect loop
             self.keys = nil
             self.endActiveSession()
             self.dropRelayLink()
@@ -125,10 +125,10 @@ final class HostServer {
         if waitUntilDone { queue.sync(execute: work) } else { queue.async(execute: work) }
     }
 
-    /// 局域网监听端口(测试用;未就绪为 nil)。
+    /// LAN listening port (for tests; nil until ready).
     var lanPort: UInt16? { queue.sync { listener?.port?.rawValue } }
 
-    // MARK: - 连接管理(内部队列)
+    // MARK: - Connection management (internal queue)
 
     private func acceptLAN(_ conn: NWConnection) {
         guard keys != nil else { conn.cancel(); return }
@@ -151,16 +151,16 @@ final class HostServer {
             }
         }
         conn.start(queue: queue)
-        // 认证时限:到点仍未成为活动会话 → 断开(防止占着未认证名额)。
+        // Authentication deadline: still not the active session when it fires → disconnect (so it can't hold an unauthenticated slot).
         queue.asyncAfter(deadline: .now() + Self.handshakeTimeout) { [weak self, weak link] in
             guard let self, let link, self.isLive(link), self.active?.link !== link else { return }
-            NSLog("[RemoteMac] 局域网连接认证超时,断开")
+            NSLog("[RemoteMac] LAN connection authentication timed out, disconnecting")
             link.conn.cancel()
         }
     }
 
     private func evict(_ link: Link) {
-        NSLog("[RemoteMac] 未认证连接过多,断开最老的一条")
+        NSLog("[RemoteMac] Too many unauthenticated connections, dropping the oldest")
         lanLinks.removeAll { $0 === link }
         link.conn.cancel()
     }
@@ -179,7 +179,7 @@ final class HostServer {
             case .ready:
                 self.relayWasRejected = false
                 conn.send(content: config.handshake(role: "HOST", keys: keys), completion: .contentProcessed { _ in })
-                NSLog("[RemoteMac] 已连中转 %@:%d room=%@", config.host, Int(config.port), config.room)
+                NSLog("[RemoteMac] Connected to relay %@:%d room=%@", config.host, Int(config.port), config.room)
                 self.receive(on: link)
             case .failed, .cancelled:
                 self.linkClosed(link)
@@ -192,7 +192,7 @@ final class HostServer {
 
     private func dropRelayLink() {
         guard let link = relayLink else { return }
-        relayLink = nil   // 先置空 → 迟到的 .cancelled 因身份失配被忽略,不会触发重连
+        relayLink = nil   // clear first → a late .cancelled is ignored by the identity check and won't trigger a reconnect
         if active?.link === link { endActiveSession() }
         link.conn.cancel()
     }
@@ -213,12 +213,12 @@ final class HostServer {
         }
     }
 
-    // MARK: - 会话
+    // MARK: - Session
 
     private func activate(_ link: Link, _ session: SecureSession) {
         if let old = active {
             endActiveSession()
-            // 局域网:新的已认证连接取代旧连接(旧的才在此刻被断开——认证之前谁也踢不掉它)。
+            // LAN: a new authenticated connection replaces the old one (only now is the old one dropped; nobody can kick it before authenticating).
             if old.link !== link { old.link.conn.cancel() }
         }
         active = (link, session)
@@ -232,7 +232,7 @@ final class HostServer {
         onSessionEnded?()
     }
 
-    // MARK: - 收
+    // MARK: - Receive
 
     private func receive(on link: Link) {
         link.conn.receive(minimumIncompleteLength: 1, maximumLength: 1 << 16) { [weak self, weak link] data, _, isComplete, error in
@@ -240,37 +240,37 @@ final class HostServer {
             if let data, !data.isEmpty {
                 for frame in link.framer.append(data) {
                     guard self.handle(frame, on: link) else {
-                        link.conn.cancel()   // 协议违规(局域网未认证方乱发/口令不符)→ 断开
+                        link.conn.cancel()   // protocol violation (unauthenticated LAN peer sending junk / wrong passphrase) → disconnect
                         return
                     }
                 }
             }
             if link.framer.poisoned {
-                NSLog("[RemoteMac] 反向流帧长异常,断开连接")
+                NSLog("[RemoteMac] Abnormal frame length on reverse stream, disconnecting")
                 link.conn.cancel()
                 return
             }
             if error == nil && !isComplete {
                 self.receive(on: link)
             } else {
-                // 出错或对端半关:统一 cancel,由 stateUpdateHandler(.cancelled)收尾/重连。
+                // Error or peer half-close: just cancel; stateUpdateHandler(.cancelled) cleans up / reconnects.
                 link.conn.cancel()
             }
         }
     }
 
-    /// 处理一帧。返回 false = 应断开该连接。
-    /// 中转链路上只会有经房间令牌准入的对端,协议异常只丢帧不断链;局域网未认证连接一律从严。
+    /// Handles one frame. Returns false = this connection should be dropped.
+    /// On the relay link only peers admitted by the room token exist, so protocol errors just drop the frame, not the link; unauthenticated LAN connections are treated strictly.
     private func handle(_ frame: Data, on link: Link) -> Bool {
         if link.isRelay {
             if RelayControl.decodePresence(frame) != nil {
-                // 控制端离开,或中转换上了它的新连接(重连)→ 旧会话作废(释放按键/停编码);
-                // 新连接会重新握手。
+                // The controller left, or the relay swapped in its new connection (reconnect) → the old session is void (release keys / stop encoding);
+                // the new connection will handshake again.
                 if active?.link === link { endActiveSession() }
                 return true
             }
             if RelayControl.decodeReject(frame) != nil {
-                NSLog("[RemoteMac] 中转拒绝加入:房间令牌不符(远控码被占用?)")
+                NSLog("[RemoteMac] Relay refused to let us join: room token mismatch (room code taken?)")
                 relayWasRejected = true
                 onRelayRejected?()
                 return false
@@ -280,7 +280,7 @@ final class HostServer {
 
         switch type {
         case .hello:
-            // 局域网连接认证一次即可;中转链路上控制端重连会重新握手。
+            // A LAN connection authenticates only once; on the relay link a reconnecting controller handshakes again.
             if !link.isRelay && active?.link === link { return true }
             guard let hs = HostHandshake(keys: keys, hello: frame) else { return link.isRelay }
             link.pending = hs
@@ -290,7 +290,7 @@ final class HostServer {
             guard let hs = link.pending else { return link.isRelay }
             link.pending = nil
             guard let session = hs.verifyConfirm(frame) else {
-                NSLog("[RemoteMac] 控制端配对口令不符,拒绝")
+                NSLog("[RemoteMac] Controller pairing passphrase mismatch, refused")
                 onAuthFailed?()
                 return link.isRelay
             }
@@ -298,14 +298,14 @@ final class HostServer {
             return true
         case .data:
             guard let current = active, current.link === link else { return link.isRelay }
-            if let plain = current.session.open(frame) { dispatch(plain) }   // 篡改/重放 → 丢帧
+            if let plain = current.session.open(frame) { dispatch(plain) }   // tampered/replayed → drop frame
             return true
         case .challenge:
             return link.isRelay
         }
     }
 
-    /// 已认证明文按 magic 分流:剪贴板(ZKC1)/ 链路反馈(ZKFB)/ 关键帧请求(ZKKR)/ 输入事件。
+    /// Routes authenticated plaintext by magic: clipboard (ZKC1) / link feedback (ZKFB) / keyframe request (ZKKR) / input event.
     private func dispatch(_ plain: Data) {
         let head = Array(plain.prefix(4))
         if head == ClipboardMessage.magic {
@@ -321,7 +321,7 @@ final class HostServer {
         }
     }
 
-    // MARK: - 发
+    // MARK: - Send
 
     func send(_ packet: VideoFramePacket) {
         if sendFramed(packet.encode()) { videoPacer.didSend(pts: packet.pts) }
@@ -329,7 +329,7 @@ final class HostServer {
     func send(_ packet: AudioPacket) { sendFramed(packet.encode()) }
     func sendClipboard(_ text: String) { sendFramed(ClipboardMessage.encode(text)) }
 
-    /// 只发给**已认证的活动会话**;无会话/未就绪 → 丢弃(实时流不重传)。可从任意线程调。
+    /// Sends only to the **authenticated active session**; no session / not ready → drop (real-time stream, no retransmit). Callable from any thread.
     @discardableResult
     private func sendFramed(_ payload: Data) -> Bool {
         guard let current = active, case .ready = current.link.conn.state else { return false }

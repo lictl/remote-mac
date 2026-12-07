@@ -1,11 +1,11 @@
 import XCTest
 @testable import RemoteMac
 
-/// 协议 v2:认证握手 + 会话密钥 + 计数器 nonce。
+/// Protocol v2: authenticated handshake + session keys + counter nonce.
 final class SecureChannelTests: XCTestCase {
     private let secret = "ABCDE-FGHJK-MNPQR-STUVW"
 
-    /// 跑一遍完整握手,返回 (host 会话, client 会话)。
+    /// Runs a full handshake and returns (host session, client session).
     private func establish(hostSecret: String? = nil, clientSecret: String? = nil) -> (SecureSession, SecureSession)? {
         let ck = PairingKeys(secret: clientSecret ?? secret)
         let hk = PairingKeys(secret: hostSecret ?? secret)
@@ -16,27 +16,27 @@ final class SecureChannelTests: XCTestCase {
         return (hostSession, clientSession)
     }
 
-    // MARK: - 握手
+    // MARK: - Handshake
 
     func test_handshake_succeeds_withSameSecret() {
         XCTAssertNotNil(establish())
     }
 
     func test_handshake_secretIsCanonicalized() {
-        // 大小写/空白/连字符不影响(用户手抄口令)
+        // Case, whitespace and hyphens don't matter (users copy the passphrase by hand)
         XCTAssertNotNil(establish(hostSecret: secret, clientSecret: " abcdefghjk mnpqr-stuvw "))
     }
 
-    /// 口令不符 → Client 验不过 Host 的 MAC,报 wrongSecret,且**不会**发出 CONFIRM(不给冒充 Host 者任何材料)。
+    /// Passphrase mismatch → the Client fails to verify the Host's MAC, reports wrongSecret, and does **not** send CONFIRM (giving a Host impersonator nothing).
     func test_handshake_wrongSecret_detectedByClient() {
         let client = ClientHandshake(keys: PairingKeys(secret: "另一个口令"))
         let host = HostHandshake(keys: PairingKeys(secret: secret), hello: client.helloMessage)!
         guard case .wrongSecret = client.handleChallenge(host.challengeMessage) else {
-            return XCTFail("应判定为口令不符")
+            return XCTFail("should be judged a passphrase mismatch")
         }
     }
 
-    /// 不知道口令的 Client 伪造 CONFIRM → Host 拒绝(不会成为活动会话)。
+    /// A Client that doesn't know the passphrase forges CONFIRM → the Host rejects it (no active session).
     func test_handshake_forgedConfirm_rejectedByHost() {
         let hk = PairingKeys(secret: secret)
         let attacker = ClientHandshake(keys: PairingKeys(secret: "guess"))
@@ -44,7 +44,7 @@ final class SecureChannelTests: XCTestCase {
         var forged = Data([WireType.confirm.rawValue])
         forged.append(Data(repeating: 0xAB, count: Handshake.macLength))
         XCTAssertNil(host.verifyConfirm(forged))
-        // 用错口令算出的"真"CONFIRM 也不行(attacker 自己会判 wrongSecret,这里直接构造另一轮)
+        // A "genuine" CONFIRM computed with the wrong passphrase fails too (the attacker itself would judge wrongSecret, so build a separate round here)
         let otherHost = HostHandshake(keys: PairingKeys(secret: "guess"), hello: attacker.helloMessage)!
         guard case .established(let confirm, _) = attacker.handleChallenge(otherHost.challengeMessage) else {
             return XCTFail()
@@ -52,23 +52,23 @@ final class SecureChannelTests: XCTestCase {
         XCTAssertNil(host.verifyConfirm(confirm))
     }
 
-    /// 录下的旧 CONFIRM 不能用于新一轮握手(Host 每轮新 nonceH)。
+    /// A recorded old CONFIRM can't be used in a new handshake (the Host uses a fresh nonceH each round).
     func test_handshake_replayedConfirm_rejected() {
         let keys = PairingKeys(secret: secret)
         let client = ClientHandshake(keys: keys)
         let round1 = HostHandshake(keys: keys, hello: client.helloMessage)!
         guard case .established(let confirm1, _) = client.handleChallenge(round1.challengeMessage) else { return XCTFail() }
-        let round2 = HostHandshake(keys: keys, hello: client.helloMessage)!   // 攻击者重放同一个 HELLO
+        let round2 = HostHandshake(keys: keys, hello: client.helloMessage)!   // attacker replays the same HELLO
         XCTAssertNil(round2.verifyConfirm(confirm1))
     }
 
-    /// Client 重试换了 nonce 后,迟到的旧 CHALLENGE 只是"过期",不能被当成口令错误(否则正确口令也会被拒)。
+    /// After the Client retries with a new nonce, a late old CHALLENGE is merely "stale" and must not count as a wrong passphrase (or the correct passphrase would be rejected too).
     func test_handshake_staleChallenge_isNotWrongSecret() {
         let keys = PairingKeys(secret: secret)
         let attempt1 = ClientHandshake(keys: keys)
-        let attempt2 = ClientHandshake(keys: keys)   // 3s 未回应 → 重试
+        let attempt2 = ClientHandshake(keys: keys)   // no reply in 3s → retry
         let reply1 = HostHandshake(keys: keys, hello: attempt1.helloMessage)!
-        guard case .stale = attempt2.handleChallenge(reply1.challengeMessage) else { return XCTFail("应判为过期") }
+        guard case .stale = attempt2.handleChallenge(reply1.challengeMessage) else { return XCTFail("should be judged stale") }
         let reply2 = HostHandshake(keys: keys, hello: attempt2.helloMessage)!
         guard case .established(let confirm, _) = attempt2.handleChallenge(reply2.challengeMessage) else { return XCTFail() }
         XCTAssertNotNil(reply2.verifyConfirm(confirm))
@@ -77,15 +77,15 @@ final class SecureChannelTests: XCTestCase {
     func test_handshake_malformedMessages() {
         let keys = PairingKeys(secret: secret)
         XCTAssertNil(HostHandshake(keys: keys, hello: Data()))
-        XCTAssertNil(HostHandshake(keys: keys, hello: Data([WireType.hello.rawValue, 1] + [UInt8](repeating: 0, count: 32))))  // 旧版本号
-        XCTAssertNil(HostHandshake(keys: keys, hello: Data([WireType.hello.rawValue, Handshake.version, 0])))                  // 截断
+        XCTAssertNil(HostHandshake(keys: keys, hello: Data([WireType.hello.rawValue, 1] + [UInt8](repeating: 0, count: 32))))  // old version number
+        XCTAssertNil(HostHandshake(keys: keys, hello: Data([WireType.hello.rawValue, Handshake.version, 0])))                  // truncated
         let client = ClientHandshake(keys: keys)
         guard case .malformed = client.handleChallenge(Data([WireType.challenge.rawValue, 1, 2])) else { return XCTFail() }
         let host = HostHandshake(keys: keys, hello: client.helloMessage)!
         XCTAssertNil(host.verifyConfirm(Data([WireType.confirm.rawValue])))
     }
 
-    // MARK: - 会话数据
+    // MARK: - Session data
 
     func test_session_roundTrip_bothDirections() {
         let (host, client) = establish()!
@@ -93,7 +93,7 @@ final class SecureChannelTests: XCTestCase {
         XCTAssertEqual(client.open(host.seal(video)!), video)
         let input = InputEvent.key(keyCode: 55, down: true, modifiers: 0).encode()
         XCTAssertEqual(host.open(client.seal(input)!), input)
-        XCTAssertEqual(client.open(host.seal(Data())!), Data())   // 空载荷合法
+        XCTAssertEqual(client.open(host.seal(Data())!), Data())   // empty payload is valid
     }
 
     func test_session_overheadAndType() {
@@ -103,18 +103,18 @@ final class SecureChannelTests: XCTestCase {
         XCTAssertEqual(Handshake.type(of: sealed), .data)
     }
 
-    /// 同会话内重放/回退的帧被拒(计数器必须递增)。
+    /// Replayed/rolled-back frames within a session are rejected (the counter must increase).
     func test_session_replayRejected() {
         let (host, client) = establish()!
         let f0 = host.seal(Data("a".utf8))!
         let f1 = host.seal(Data("b".utf8))!
         XCTAssertNotNil(client.open(f0))
         XCTAssertNotNil(client.open(f1))
-        XCTAssertNil(client.open(f0))   // 回放旧帧
-        XCTAssertNil(client.open(f1))   // 重复帧
+        XCTAssertNil(client.open(f0))   // replayed old frame
+        XCTAssertNil(client.open(f1))   // duplicate frame
     }
 
-    /// 中转丢帧 = 计数器跳号:允许。
+    /// Frames dropped by the relay = counter gaps: allowed.
     func test_session_gapsAllowed() {
         let (host, client) = establish()!
         _ = host.seal(Data("dropped-1".utf8))
@@ -123,7 +123,7 @@ final class SecureChannelTests: XCTestCase {
         XCTAssertEqual(client.open(f2), Data("c".utf8))
     }
 
-    /// 上一次会话录下的帧在新会话里开不了(每次会话密钥不同)。
+    /// Frames recorded in a previous session can't be opened in a new one (each session has different keys).
     func test_session_crossSessionReplayRejected() {
         let (oldHost, _) = establish()!
         let recorded = oldHost.seal(Data("旧会话的帧".utf8))!
@@ -131,7 +131,7 @@ final class SecureChannelTests: XCTestCase {
         XCTAssertNil(newClient.open(recorded))
     }
 
-    /// 反射:Host 发的帧回灌给 Host 自己 → 方向分钥,开不了。
+    /// Reflection: a frame sent by the Host fed back to the Host → keys are per-direction, so it can't be opened.
     func test_session_reflectionRejected() {
         let (host, client) = establish()!
         XCTAssertNil(host.open(host.seal(Data("视频帧".utf8))!))
@@ -144,13 +144,13 @@ final class SecureChannelTests: XCTestCase {
         sealed[sealed.count / 2] ^= 0xFF
         XCTAssertNil(client.open(sealed))
         var counterBumped = host.seal(Data("x".utf8))!
-        counterBumped[8] ^= 0x01            // 改计数器(在 AAD 里)→ 认证失败
+        counterBumped[8] ^= 0x01            // alter the counter (in the AAD) → authentication fails
         XCTAssertNil(client.open(counterBumped))
         XCTAssertNil(client.open(Data([WireType.data.rawValue, 0, 0])))
         XCTAssertNil(client.open(Data()))
     }
 
-    /// 多线程并发发送:计数器顺序 == 交付顺序,接收端一帧不丢(seal 持锁期间入队)。
+    /// Concurrent sends from many threads: counter order == delivery order, and the receiver loses no frame (enqueued while seal holds the lock).
     func test_session_concurrentSendsStayOrdered() {
         let (host, client) = establish()!
         let lock = NSLock()
@@ -162,7 +162,7 @@ final class SecureChannelTests: XCTestCase {
         XCTAssertEqual(wire.compactMap { client.open($0) }.count, 400)
     }
 
-    // MARK: - 与分帧器联调
+    // MARK: - Integration with the framer
 
     func test_wireRoundTrip_throughStreamFramer() {
         let (host, client) = establish()!
@@ -177,7 +177,7 @@ final class SecureChannelTests: XCTestCase {
         XCTAssertEqual(client.open(frames[1]), Data("second".utf8))
     }
 
-    // MARK: - 中转房间令牌
+    // MARK: - Relay room token
 
     func test_relayToken_deterministicAndBound() {
         let a = PairingKeys(secret: secret)

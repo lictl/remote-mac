@@ -2,11 +2,12 @@ import AppKit
 import ApplicationServices
 import CoreGraphics
 
-/// 被控端所需的系统权限:状态查询、申请、以及「系统设置」对应面板的直达链接。
+/// System permissions the host needs: status checks, requests, and direct links to the matching System Settings panes.
 ///
-/// - 屏幕录制(必需):共享画面。**授权后须重启 app 才生效**(ScreenCaptureKit 的授权状态按进程缓存)。
-/// - 辅助功能(必需):注入鼠标/键盘。授权即时生效。
-/// - 自动化 › 系统事件(可选):触控板手势切桌面/调度中心。
+/// - Screen Recording (required): shares the screen. **Takes effect only after an app restart**
+///   (ScreenCaptureKit caches the authorization per process).
+/// - Accessibility (required): injects mouse/keyboard input. Takes effect immediately.
+/// - Automation › System Events (optional): trackpad gestures to switch Spaces / Mission Control.
 enum HostPermission: CaseIterable {
     case screenRecording
     case accessibility
@@ -32,7 +33,7 @@ enum HostPermission: CaseIterable {
 
     var isRequired: Bool { self != .automation }
 
-    /// 「系统设置 › 隐私与安全性」里对应面板。
+    /// The matching pane in System Settings › Privacy & Security.
     private var settingsURL: URL {
         let anchor: String
         switch self {
@@ -45,7 +46,7 @@ enum HostPermission: CaseIterable {
 
     private static let systemEventsBundleID = "com.apple.systemevents"
 
-    /// 当前状态(不弹任何系统对话框)。主线程调用。
+    /// Current status (shows no system dialog). Call on the main thread.
     var status: Status {
         switch self {
         case .screenRecording:
@@ -57,13 +58,13 @@ enum HostPermission: CaseIterable {
             case noErr: return .granted
             case OSStatus(errAEEventNotPermitted): return .missing
             case OSStatus(errAEEventWouldRequireUserConsent): return .missing
-            default: return .unknown   // 系统事件未运行等:判断不了
+            default: return .unknown   // e.g. System Events not running: can't tell
             }
         }
     }
 
-    /// 申请权限并打开对应设置面板。系统只在**第一次**申请时弹对话框,之后只能去设置里手动打开,
-    /// 所以总是顺手把面板打开。
+    /// Requests the permission and opens its settings pane. The system only shows a dialog on the
+    /// **first** request; after that it must be enabled manually in Settings, so always open the pane too.
     func request() {
         switch self {
         case .screenRecording:
@@ -74,7 +75,7 @@ enum HostPermission: CaseIterable {
             _ = AXIsProcessTrustedWithOptions(opt)
             NSWorkspace.shared.open(settingsURL)
         case .automation:
-            // 系统事件须在运行才能询问;询问会阻塞直到用户选择 → 放后台线程。
+            // System Events must be running before we can ask; asking blocks until the user chooses → background thread.
             let url = URL(fileURLWithPath: "/System/Library/CoreServices/System Events.app")
             let config = NSWorkspace.OpenConfiguration()
             config.activates = false
@@ -91,7 +92,7 @@ enum HostPermission: CaseIterable {
 
     func openSettings() { NSWorkspace.shared.open(settingsURL) }
 
-    /// 必需权限是否都已到位。
+    /// Whether all required permissions are granted.
     static var requiredGranted: Bool {
         allCases.filter(\.isRequired).allSatisfy { $0.status == .granted }
     }

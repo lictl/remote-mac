@@ -1,18 +1,18 @@
 import Foundation
 
-/// 网络就绪的视频帧包 —— 也是 M3 过网的线格式。
+/// Network-ready video frame packet; also the M3 over-the-network wire format.
 ///
-/// 线格式(小端):
+/// Wire format (little-endian):
 /// `magic(4B "ZKV1") | pts(8B Int64) | flags(1B, bit0=keyframe) | paramCount(1B)
 ///  | [paramLen(4B UInt32) + param bytes]... | nalLen(4B UInt32) + nalData bytes`
 struct VideoFramePacket: Equatable {
-    /// 呈现时间戳,微秒。
+    /// Presentation timestamp in microseconds.
     let pts: Int64
-    /// 是否关键帧(关键帧才携带 VPS/SPS/PPS 参数集)。
+    /// Whether this is a keyframe (only keyframes carry the VPS/SPS/PPS parameter sets).
     let isKeyframe: Bool
-    /// 参数集(VPS/SPS/PPS),仅关键帧非空。
+    /// Parameter sets (VPS/SPS/PPS); non-empty only for keyframes.
     let parameterSets: [Data]
-    /// AVCC 长度前缀的 NAL 数据。
+    /// NAL data with AVCC length prefixes.
     let nalData: Data
 
     static let magic: [UInt8] = [0x5A, 0x4B, 0x56, 0x31] // "ZKV1"
@@ -24,7 +24,7 @@ struct VideoFramePacket: Equatable {
         out.append(contentsOf: VideoFramePacket.magic)
         out.appendLittleEndian(UInt64(bitPattern: pts))
         out.append(isKeyframe ? 0x01 : 0x00)
-        out.append(UInt8(parameterSets.count)) // paramCount(1B) → 最多 255 个,足够
+        out.append(UInt8(parameterSets.count)) // paramCount(1B) → at most 255, plenty
         for set in parameterSets {
             out.appendLittleEndian(UInt32(set.count))
             out.append(set)
@@ -36,7 +36,7 @@ struct VideoFramePacket: Equatable {
 
     // MARK: - Decode
 
-    /// 任何越界 / magic 不符 / 长度对不上,一律返回 nil(绝不崩溃、绝不越界读)。
+    /// Returns nil on any out-of-bounds read, bad magic or length mismatch (never crashes, never reads past the end).
     static func decode(_ data: Data) -> VideoFramePacket? {
         var reader = ByteReader(data)
 
@@ -56,7 +56,7 @@ struct VideoFramePacket: Equatable {
         guard let nalLen = reader.readUInt32LE(),
               let nal = reader.readBytes(Int(nalLen)) else { return nil }
 
-        // 必须恰好消耗完所有字节(剩余字节 == nalLen 之后无残留)。
+        // Must consume exactly all bytes (nothing left over after nalLen).
         guard reader.isAtEnd else { return nil }
 
         return VideoFramePacket(
@@ -67,7 +67,7 @@ struct VideoFramePacket: Equatable {
     }
 }
 
-// MARK: - 小端写入辅助
+// MARK: - Little-endian write helpers
 
 private extension Data {
     mutating func appendLittleEndian(_ value: UInt32) {
@@ -80,9 +80,9 @@ private extension Data {
     }
 }
 
-// MARK: - 边界安全的字节读取器
+// MARK: - Bounds-safe byte reader
 
-/// 顺序游标读取器。所有读取在越界时返回 nil,从不触发越界访问。
+/// Sequential cursor reader. Every read returns nil when out of bounds and never accesses past the end.
 private struct ByteReader {
     private let data: Data
     private var offset: Int
@@ -101,7 +101,7 @@ private struct ByteReader {
         let start = offset
         let end = offset + count
         offset = end
-        // 复制出独立子数据,索引归零,避免外部依赖原始切片索引基。
+        // Copy into standalone Data with zero-based indices, so callers never depend on the original slice's index base.
         return Data(data[start..<end])
     }
 

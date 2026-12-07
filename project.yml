@@ -4,11 +4,13 @@ options:
   deploymentTarget:
     macOS: "14.0"
   createIntermediateGroups: true
-  # 多语言:英文为开发语言,简体中文为完整翻译(String Catalog:Sources/App/*.xcstrings)。
+  # Localization: English is the development language; Simplified Chinese is a full translation (String Catalog: Sources/App/*.xcstrings).
   developmentLanguage: en
 packages:
-  # 自动更新:从 GitHub Releases 检查、校验 Developer ID 签名、替换并重启(Sources/App/UpdateController.swift)。
-  # 钉死版本:.xcodeproj(含 Package.resolved)不入库,发布构建要可复现。
+  # Automatic updates: check GitHub Releases, verify the Developer ID signature, replace and relaunch
+  # (Sources/App/UpdateController.swift).
+  # Pinned version: the .xcodeproj (with its Package.resolved) isn't committed, and release builds
+  # must be reproducible.
   AppUpdater:
     url: https://github.com/mxcl/AppUpdater
     exactVersion: 4.2.2
@@ -16,27 +18,27 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     MACOSX_DEPLOYMENT_TARGET: "14.0"
-    # 签名:Developer ID(直接分发 + 公证,不走 Mac App Store)。团队 = 证书 OU。
-    # 没有该证书的机器(CI 测试、贡献者)在命令行覆盖为 ad-hoc:CODE_SIGN_IDENTITY="-" DEVELOPMENT_TEAM=""。
+    # Signing: Developer ID (direct distribution + notarization, not the Mac App Store). Team = the certificate's OU.
+    # Machines without that certificate (CI tests, contributors) override to ad-hoc on the command line: CODE_SIGN_IDENTITY="-" DEVELOPMENT_TEAM="".
     CODE_SIGN_STYLE: Manual
     CODE_SIGN_IDENTITY: "Developer ID Application"
     DEVELOPMENT_TEAM: 792V9HMJW3
     CODE_SIGN_INJECT_BASE_ENTITLEMENTS: "NO"
     PRODUCT_NAME: "$(TARGET_NAME)"
     GENERATE_INFOPLIST_FILE: "YES"
-    # 构建时从 String(localized:) 提取字符串并与 String Catalog 同步(漏翻会在 Xcode 里显示为待翻译)。
+    # At build time, extract String(localized:) strings and sync them with the String Catalog (missing translations show as needing review in Xcode).
     SWIFT_EMIT_LOC_STRINGS: "YES"
     LOCALIZATION_PREFERS_STRING_CATALOGS: "YES"
-    # 版本号:发布流水线按 tag(v1.2.3)覆盖 MARKETING_VERSION,按 run number 覆盖 CURRENT_PROJECT_VERSION。
+    # Versioning: the release pipeline overrides MARKETING_VERSION from the tag (v1.2.3) and CURRENT_PROJECT_VERSION from the run number.
     MARKETING_VERSION: "1.0.0"
     CURRENT_PROJECT_VERSION: "1"
   configs:
-    # 公证要求:hardened runtime + 安全时间戳。只在 Release 开(Debug 要能挂调试器、注入单元测试)。
+    # Notarization requires hardened runtime + secure timestamp. Release only (Debug must allow attaching a debugger and injecting unit tests).
     Release:
       ENABLE_HARDENED_RUNTIME: "YES"
       OTHER_CODE_SIGN_FLAGS: "--timestamp"
 targets:
-  # 单 app:启动选角色(控制端/被控端),两端合一。
+  # Single app: pick a role at launch (client/host); both sides in one binary.
   RemoteMac:
     type: application
     platform: macOS
@@ -56,7 +58,7 @@ targets:
       path: Sources/App/RemoteMac.entitlements
       properties:
         com.apple.security.app-sandbox: false
-        # hardened runtime 下发 Apple Events 需此项(经 System Events 切桌面 / 调度中心)。
+        # Needed to send Apple Events under hardened runtime (via System Events to switch Spaces / open Mission Control).
         com.apple.security.automation.apple-events: true
   RemoteMacTests:
     type: bundle.unit-test

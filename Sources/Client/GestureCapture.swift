@@ -2,69 +2,78 @@ import AppKit
 import CoreGraphics
 import ApplicationServices
 
-/// 触控板「切桌面」手势捕获 —— 用 `CGEventTap` 截获私有的 dock-swipe 手势事件,
-/// 把三/四指水平滑动变成一个离散的 `InputEvent.switchSpace(left:)` 转发给被控机,
-/// 同时**在本机消费掉**(`return nil`)使本机 Space 不切。
+/// Trackpad "switch Spaces" gesture capture: a `CGEventTap` intercepts the private dock-swipe
+/// gesture events, turns a three/four-finger horizontal swipe into one discrete
+/// `InputEvent.switchSpace(left:)` sent to the host, and **consumes it locally** (`return nil`)
+/// so the local Space does not change.
 ///
-/// 结构对齐 `SystemKeyCapture`:tap 装在 `.cgSessionEventTap`,refcon 走
-/// `Unmanaged.passUnretained(self)`,焦点感知由外部 `shouldCapture` 注入,
-/// `.tapDisabledBy*` 立即重新 enable。**本实例必须比 tap 活得久**(AppDelegate 强引用)。
+/// Mirrors `SystemKeyCapture`: the tap sits on `.cgSessionEventTap`, refcon is
+/// `Unmanaged.passUnretained(self)`, focus awareness is injected via `shouldCapture`, and
+/// `.tapDisabledBy*` re-enables immediately. **This instance must outlive the tap**
+/// (AppDelegate holds it strongly).
 ///
-/// ## 字段语义(已由真机探针 GestureProbe v2 实测确定)
-/// dock-swipe 是 `type=30`(kCGSEventDockControl),`hidType(110)==23`(kIOHIDEventTypeDockSwipe)。
-/// - `axis(123)`:实测**水平切桌面 == 1**(2/3 是垂直/其它,放行给本机 Mission Control)。
-/// - `phase(132)`:1=began 2=changed 4=ended 8=cancelled(**4 和 8 都可能是结束**)。
-/// - `progress(124)`:**浮点**,沿手势主轴从 0 渐变到 ±1。**符号即方向**。
-///   🔴 关键:必须用 `getDoubleValueField` 读。用 `getIntegerValueField` 会把 |x|<1 截断成 0
-///   —— 这正是旧实现「滑动毫无反应」的根因(方向恒为 0,emit 被 `value != 0` 跳过)。
+/// ## Field semantics (measured on real hardware with the GestureProbe v2 probe)
+/// A dock-swipe is `type=30` (kCGSEventDockControl), `hidType(110)==23` (kIOHIDEventTypeDockSwipe).
+/// - `axis(123)`: measured **horizontal Space switch == 1** (2/3 are vertical/other; passed
+///   through to local Mission Control).
+/// - `phase(132)`: 1=began 2=changed 4=ended 8=cancelled (**both 4 and 8 can end a gesture**).
+/// - `progress(124)`: **floating point**, moves from 0 toward ±1 along the gesture's main axis.
+///   **The sign is the direction.**
+///   Important: read it with `getDoubleValueField`. `getIntegerValueField` truncates |x|<1 to 0,
+///   which was the root cause of the old "swiping does nothing" bug (direction was always 0, so
+///   emit was skipped by `value != 0`).
 ///
-/// ## 触发策略
-/// 不再等 ended(4):一旦本次手势 `|progress|` 越过阈值就**立刻发一个** switchSpace(低延迟、
-/// 跟手,且天然规避 4-vs-8 的结束相歧义),发完本次手势内不再重复(`firedThisGesture`)。
-/// 聚焦时消费所有水平 dock-swipe(及伴随的 type=29),本机不切。
+/// ## Trigger strategy
+/// Don't wait for ended(4): as soon as this gesture's `|progress|` crosses the threshold, **send one**
+/// switchSpace immediately (low latency, follows the finger, and sidesteps the 4-vs-8 end-phase
+/// ambiguity), then never again within the same gesture (`firedThisGesture`).
+/// While focused, consume all horizontal dock-swipes (and the accompanying type=29) so the local
+/// Mac doesn't switch.
 final class GestureCapture {
-    /// 一次水平切桌面手势触发,`left` = 是否向左切。回调里只做非阻塞的 `conn.send`。
+    /// Fired once per horizontal switch-Spaces gesture; `left` = switch to the left. The callback must only do a non-blocking `conn.send`.
     var onSwitchSpace: ((Bool) -> Void)?
-    /// 一次**垂直**手势触发,`up` = 是否上划(上划→调度中心,下划→应用窗口)。回调里只做非阻塞的 `conn.send`。
+    /// Fired once per **vertical** gesture; `up` = swipe up (up → Mission Control, down → App Exposé). The callback must only do a non-blocking `conn.send`.
     var onVerticalGesture: ((Bool) -> Void)?
-    /// 是否消费本机手势并转发(远程窗口聚焦时)。为假则放行,本机切桌面/Mission Control 照常。
+    /// Whether to consume local gestures and forward them (when the remote window is focused). If false, pass them through so local Space switching / Mission Control work as usual.
     var shouldCapture: () -> Bool = { false }
 
     private var tap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
 
-    // MARK: - 手势进行中的状态(单线程:tap 回调在主 run loop 上跑)
+    // MARK: - In-flight gesture state (single-threaded: the tap callback runs on the main run loop)
 
-    /// 本次手势是否已经发过一次 switchSpace(防止一次滑动重复发)。
+    /// Whether this gesture has already sent a switchSpace (prevents one swipe from sending twice).
     private var firedThisGesture = false
-    /// 上次真正发出切换的时间(systemUptime,单调),用于冷却去重——
-    /// 吸收"一次物理滑动被系统拆成两段手势"导致的多切一屏。
+    /// When a switch was last actually sent (systemUptime, monotonic), used for cooldown dedup.
+    /// Absorbs the extra Space switch caused by the system splitting one physical swipe into two gestures.
     private var lastFireTime: TimeInterval = 0
 
-    // MARK: - 私有常量(均由 GestureProbe v2 真机实测)
+    // MARK: - Private constants (all measured on real hardware with GestureProbe v2)
 
-    // 🔴 绝不订阅 type=29(kCGSEventGesture):触控板一动就 ~120/秒 狂发,.defaultTap 下每条都得同步往返
-    // 主 run loop,会堵死同线程的 conn.send(发给 Studio 的鼠标指令)和视频 enqueue → 用触控板远控就卡。
-    // (4-agent 交叉验证根因。)切桌面只需 type=30,本机抑制也只靠消费 type=30,type=29 无用。
-    private static let typeDockControl: UInt32 = 30     // kCGSEventDockControl(切桌面主事件)
+    // Important: never subscribe to type=29 (kCGSEventGesture). The trackpad fires it at ~120/s whenever
+    // it moves, and with .defaultTap each one is a synchronous round trip through the main run loop. That
+    // starves conn.send on the same thread (mouse commands to Studio) and video enqueue, so remote control
+    // with a trackpad stutters. (Root cause cross-checked by 4 agents.) Switching Spaces only needs
+    // type=30, and local suppression only needs to consume type=30; type=29 is useless.
+    private static let typeDockControl: UInt32 = 30     // kCGSEventDockControl (main Space-switch event)
 
     private enum Field {
         static let hidType: UInt32 = 110   // == 23 (kIOHIDEventTypeDockSwipe)
-        static let axis: UInt32 = 123      // == 1 水平切桌面
-        static let progress: UInt32 = 124  // 浮点主轴进度 0→±1(必须 getDoubleValueField)
+        static let axis: UInt32 = 123      // == 1 horizontal Space switch
+        static let progress: UInt32 = 124  // float main-axis progress 0→±1 (must use getDoubleValueField)
         static let phase: UInt32 = 132     // 1=began 2=changed 4=ended 8=cancelled
     }
     private static let kIOHIDEventTypeDockSwipe: Int64 = 23
     private static let axisHorizontal: Int64 = 1
-    private static let axisVertical: Int64 = 2   // 上下划(调度中心/应用窗口)
-    /// 水平(切桌面)触发阈值:|progress| 越过即发。
+    private static let axisVertical: Int64 = 2   // up/down swipe (Mission Control / App Exposé)
+    /// Horizontal (switch Spaces) trigger threshold: fire once |progress| crosses it.
     private static let triggerThreshold = 0.2
-    /// 垂直(调度中心/应用窗口)触发阈值——明显更低,更灵敏(用户反馈上下要滑很多甚至滑到底才触发)。
+    /// Vertical (Mission Control / App Exposé) trigger threshold: much lower, so more sensitive (users reported having to swipe very far, even all the way, to trigger it).
     private static let verticalThreshold = 0.06
-    /// 触发冷却:两次离散切换至少间隔这么久,防"一次物理滑动被拆成两段手势"导致多切。
+    /// Trigger cooldown: minimum gap between two discrete switches, so one physical swipe split into two gestures doesn't switch twice.
     private static let fireCooldown: TimeInterval = 0.35
 
-    /// 检查/申请辅助功能(Accessibility)—— CGEventTap 截获手势的硬性前提(与键盘共用授权)。
+    /// Check/request Accessibility, a hard requirement for a CGEventTap to intercept gestures (shared with the keyboard capture).
     @discardableResult
     func ensureAccessibility() -> Bool {
         let opt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary
@@ -72,7 +81,7 @@ final class GestureCapture {
     }
 
     func start() {
-        let mask = CGEventMask(1 << GestureCapture.typeDockControl)   // 只听 type=30,见常量处说明
+        let mask = CGEventMask(1 << GestureCapture.typeDockControl)   // listen to type=30 only; see the note on the constants
         let callback: CGEventTapCallBack = { _, type, event, refcon in
             guard let refcon else { return Unmanaged.passUnretained(event) }
             let me = Unmanaged<GestureCapture>.fromOpaque(refcon).takeUnretainedValue()
@@ -82,7 +91,7 @@ final class GestureCapture {
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
             eventsOfInterest: mask, callback: callback,
             userInfo: Unmanaged.passUnretained(self).toOpaque()) else {
-            NSLog("[RemoteMac] 手势 CGEventTap 创建失败(需辅助功能权限)")
+            NSLog("[RemoteMac] Failed to create gesture CGEventTap (Accessibility permission required)")
             return
         }
         let src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
@@ -90,15 +99,15 @@ final class GestureCapture {
         CGEvent.tapEnable(tap: tap, enable: true)
         self.tap = tap
         self.runLoopSource = src
-        NSLog("[RemoteMac] 触控板手势捕获已启动")
+        NSLog("[RemoteMac] Trackpad gesture capture started")
     }
 
-    // MARK: - 字段读取
+    // MARK: - Field access
 
     private func intField(_ e: CGEvent, _ raw: UInt32) -> Int64 {
         e.getIntegerValueField(unsafeBitCast(raw, to: CGEventField.self))
     }
-    /// 读浮点字段(progress)。私有字段号经 `unsafeBitCast` 转 CGEventField。
+    /// Reads a floating-point field (progress). The private field number is converted to CGEventField via `unsafeBitCast`.
     private func dblField(_ e: CGEvent, _ raw: UInt32) -> Double {
         e.getDoubleValueField(unsafeBitCast(raw, to: CGEventField.self))
     }
@@ -113,60 +122,61 @@ final class GestureCapture {
 
         let pass = Unmanaged.passUnretained(event)
 
-        // 只处理 dockControl(30);其它放行(已不订阅 type=29)。
+        // Only handle dockControl (30); pass everything else through (type=29 is no longer subscribed).
         guard rawType == GestureCapture.typeDockControl else { return pass }
 
-        // 非 dock-swipe(hidType 110 != 23):放行。
+        // Not a dock-swipe (hidType 110 != 23): pass through.
         guard intField(event, Field.hidType) == GestureCapture.kIOHIDEventTypeDockSwipe else {
             return pass
         }
-        // 仅处理水平(axis=1,切桌面)与垂直(axis=2,调度中心/应用窗口);其它轴放行。
+        // Only handle horizontal (axis=1, switch Spaces) and vertical (axis=2, Mission Control / App Exposé); pass other axes through.
         let axis = intField(event, Field.axis)
         let isHorizontal = axis == GestureCapture.axisHorizontal
         let isVertical = axis == GestureCapture.axisVertical
         guard isHorizontal || isVertical else { return pass }
 
-        // 失焦:不消费、不发,放行本机手势照常;若有残留 in-flight 则复位。
+        // Not focused: don't consume or send; let the local gesture work as usual, and reset any leftover in-flight state.
         guard shouldCapture() else {
             resetSwipe()
             return pass
         }
 
-        // —— dock-swipe 且远程聚焦:进入消费 + 阈值触发 ——
+        // -- dock-swipe with the remote view focused: consume + threshold trigger --
         let phase = intField(event, Field.phase)
         switch phase {
-        case 1:               // began:新手势开始 → 复位"已发"标记
+        case 1:               // began: a new gesture starts → reset the "already fired" flag
             firedThisGesture = false
-        case 4, 8:            // ended/cancelled:复位并**直接消费返回**。
-            // 🔴 绝不在结束事件上再跑下面的触发判定——结束时 progress≈±1 必越阈值,会二次发
-            //    → 一次滑动多切一屏(用户报的"滑一下切两屏"真凶)。
+        case 4, 8:            // ended/cancelled: reset and **consume and return immediately**.
+            // Important: never run the trigger check below on the end event. At the end progress≈±1 always
+            //    crosses the threshold and would fire a second time → one swipe switches two Spaces
+            //    (the real cause of the reported "one swipe switches two screens" bug).
             resetSwipe()
             return nil
-        default:             // changed(2)等:无需额外状态
+        default:             // changed(2) etc.: no extra state needed
             break
         }
 
-        // 阈值触发(每次手势只发一次)。progress 必须按 double 读,符号即方向。垂直阈值更低=更灵敏。
+        // Threshold trigger (once per gesture). progress must be read as a double; its sign is the direction. Lower vertical threshold = more sensitive.
         if !firedThisGesture {
             let progress = dblField(event, Field.progress)
             let threshold = isHorizontal ? GestureCapture.triggerThreshold : GestureCapture.verticalThreshold
             if abs(progress) >= threshold {
-                firedThisGesture = true   // 本手势已处理(无论冷却是否放行,都不再重复检查)
+                firedThisGesture = true   // gesture handled (stop checking whether or not the cooldown let it through)
                 let now = ProcessInfo.processInfo.systemUptime
                 if now - lastFireTime >= GestureCapture.fireCooldown {
                     lastFireTime = now
                     if isHorizontal {
-                        // 🔴 方向约定:progress<0 → left:true。真机若切反,取反此判断。
+                        // Direction convention: progress<0 → left:true. If it switches the wrong way on real hardware, invert this check.
                         onSwitchSpace?(progress < 0)
                     } else {
-                        // 🔴 方向约定:progress<0 → up:true(上划→调度中心)。真机若反,取反此判断。
+                        // Direction convention: progress<0 → up:true (swipe up → Mission Control). If reversed on real hardware, invert this check.
                         onVerticalGesture?(progress < 0)
                     }
                 }
             }
         }
 
-        // 消费这条 dock-swipe(本机不切桌面/不开调度中心)。
+        // Consume this dock-swipe (the local Mac doesn't switch Spaces / open Mission Control).
         return nil
     }
 

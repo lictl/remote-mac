@@ -5,28 +5,30 @@ enum CaptureError: Error { case noDisplay }
 
 final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     var onSampleBuffer: ((CMSampleBuffer) -> Void)?
-    /// 系统音频帧回调(被控机正在播放的声音)。在独立的音频队列上触发,不与视频争用。
+    /// System audio callback (what the host is playing). Fires on a separate audio queue so it doesn't contend with video.
     var onAudioSampleBuffer: ((CMSampleBuffer) -> Void)?
     var onError: ((Error) -> Void)?
-    /// 屏幕静止(ScreenCaptureKit 只在内容变化时给 `.complete` 帧)时,按低频重发**最后一帧**(强制关键帧)。
-    /// 否则静止画面不产生任何帧 → 新连入的控制端只能看到黑屏(等用户动一下才出画面)。
+    /// When the screen is idle (ScreenCaptureKit only delivers `.complete` frames on content changes),
+    /// resend the **last frame** at a low rate (forced keyframe). Otherwise an idle screen produces no
+    /// frames → a newly joined client sees only black until something moves.
     var onIdleResend: ((CVImageBuffer, CMTime) -> Void)?
 
-    /// 捕获分辨率长边上限(像素)。外网模式下设 ~1920:把分辨率降下来,**同码率下画质显著更好**
-    /// (4Mbps 编 1080p 比编 5K 清晰得多)。nil = 原生分辨率(局域网默认)。
-    /// 坐标全程按 0..1 归一化,降分辨率不影响远控映射。
+    /// Cap on the capture resolution's long edge (pixels). Set to ~1920 in WAN mode: a lower resolution
+    /// looks **much better at the same bitrate** (1080p at 4Mbps is far sharper than 5K). nil = native
+    /// resolution (LAN default). Coordinates are normalized to 0..1 throughout, so downscaling doesn't
+    /// affect remote-control mapping.
     var maxDimension: Int?
 
     private var stream: SCStream?
     private let sampleQueue = DispatchQueue(label: "icu.lucas.RemoteMac.capture.samples")
     private let audioQueue = DispatchQueue(label: "icu.lucas.RemoteMac.capture.audio")
-    // 静止重发:缓存最后一帧 + 上次投递时刻(秒,host 时钟);定时器与 .screen 回调同在 sampleQueue,无需加锁。
+    // Idle resend: cache the last frame + last delivery time (seconds, host clock); the timer and .screen callback both run on sampleQueue, so no lock.
     private var lastImageBuffer: CVImageBuffer?
     private var lastDeliverySeconds: Double = 0
     private var idleTimer: DispatchSourceTimer?
-    private static let idleResendInterval = 0.5   // 静止时重发周期(秒)
+    private static let idleResendInterval = 0.5   // resend period while idle (seconds)
 
-    /// 按长边上限等比缩放出捕获分辨率(HEVC 要求偶数边,向下取偶)。maxDimension 为空或屏幕本就更小 → 原样。
+    /// Scales the capture resolution proportionally to the long-edge cap (HEVC needs even sides, round down to even). maxDimension nil or screen already smaller → unchanged.
     static func outputSize(displayW: Int, displayH: Int, maxDimension: Int?) -> (width: Int, height: Int) {
         guard let maxDim = maxDimension, maxDim > 0 else { return (displayW, displayH) }
         let longEdge = max(displayW, displayH)
@@ -36,9 +38,10 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         return (even(Double(displayW) * scale), even(Double(displayH) * scale))
     }
 
-    /// 启动捕获。完成后在**主队列**回调:`error == nil` 即成功。
-    /// 刻意用 SCK 的回调式 API 而非 async/await:调用方(HostController 的退避自愈)在主线程语境,
-    /// 回调式没有 @Sendable 跨域告警,也与全仓 Dispatch 风格一致。
+    /// Starts capture. Calls back on the **main queue** when done: `error == nil` means success.
+    /// Deliberately uses SCK's callback API rather than async/await: the caller (HostController's
+    /// backoff self-healing) runs in a main-thread context, the callback style avoids @Sendable
+    /// cross-isolation warnings, and it matches the repo-wide Dispatch style.
     func start(completion: @escaping (Error?) -> Void) {
         SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { [weak self] content, error in
             DispatchQueue.main.async {
@@ -51,9 +54,10 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate {
                 let filter = SCContentFilter(display: display, excludingWindows: [])
                 let (w, h) = ScreenCaptureEngine.outputSize(displayW: display.width, displayH: display.height,
                                                             maxDimension: self.maxDimension)
-                if w != display.width { NSLog("[RemoteMac] 外网降分辨率 %dx%d → %dx%d", display.width, display.height, w, h) }
-                // showsCursor=false:画面里不含系统光标。Client 端自绘合成光标(零延迟、永远准确),
-                // 避免"被注入移动时系统不渲染光标 → 看不到指针"以及双光标问题。
+                if w != display.width { NSLog("[RemoteMac] WAN downscale %dx%d → %dx%d", display.width, display.height, w, h) }
+                // showsCursor=false: the system cursor isn't in the picture. The client draws its own
+                // composited cursor (zero latency, always accurate), avoiding "the system doesn't render
+                // the cursor during injected moves → pointer invisible" and the double-cursor problem.
                 let settings = CaptureSettings(width: w, height: h, fps: 60, showsCursor: false)
                 let config = settings.makeStreamConfiguration()
                 let stream = SCStream(filter: filter, configuration: config, delegate: self)
@@ -62,10 +66,10 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate {
                 } catch {
                     completion(error); return
                 }
-                // 音频输出:失败不致命(没声音也能远控),仅记录。
+                // Audio output: failure isn't fatal (remote control works without sound), just log it.
                 if config.capturesAudio {
                     do { try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: self.audioQueue) }
-                    catch { NSLog("[RemoteMac] 添加音频输出失败(继续无声): \(error)") }
+                    catch { NSLog("[RemoteMac] Failed to add audio output (continuing without sound): \(error)") }
                 }
                 stream.startCapture { [weak self] err in
                     DispatchQueue.main.async {
@@ -80,7 +84,7 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         }
     }
 
-    /// 静止重发心跳:屏幕约 `idleResendInterval` 内无新 `.complete` 帧 → 用缓存的最后一帧补发一次(强制关键帧)。
+    /// Idle resend heartbeat: no new `.complete` frame for about `idleResendInterval` → resend the cached last frame once (forced keyframe).
     private func startIdleResend() {
         let timer = DispatchSource.makeTimerSource(queue: sampleQueue)
         timer.schedule(deadline: .now() + Self.idleResendInterval, repeating: Self.idleResendInterval)
@@ -96,8 +100,9 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         idleTimer = timer
     }
 
-    /// 立即把最后一帧再交一次(经 `onRedeliver`)。发送端排队期间跳过了帧、排队刚解除时用:
-    /// 否则拖动停下时最后那一帧被跳过,控制端要等静止重发(0.5s)才对齐。
+    /// Immediately delivers the last frame again (via `onRedeliver`). Used right after the sender's
+    /// backlog clears, if frames were skipped while it was backed up: otherwise the last frame when a
+    /// drag stops is skipped and the client stays out of date until the idle resend (0.5s).
     var onRedeliver: ((CVImageBuffer, CMTime) -> Void)?
     func redeliverLastFrame() {
         sampleQueue.async { [weak self] in
@@ -110,8 +115,9 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate {
 
     func stop() {
         idleTimer?.cancel(); idleTimer = nil
-        // lastImageBuffer 由捕获队列读写(帧回调/重发定时器都在 sampleQueue)——
-        // 在同队列上清空,避免与正在投递的帧回调跨线程竞争 ARC。
+        // lastImageBuffer is read/written on the capture queue (frame callback and resend timer both
+        // run on sampleQueue); clear it on that queue to avoid a cross-thread ARC race with an
+        // in-flight frame callback.
         sampleQueue.async { [weak self] in self?.lastImageBuffer = nil }
         stream?.stopCapture { _ in }
         stream = nil
@@ -125,7 +131,7 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate {
                   let statusRaw = attachments.first?[.status] as? Int,
                   let status = SCFrameStatus(rawValue: statusRaw),
                   status == .complete else { return }
-            // 缓存最后一帧 + 投递时刻,供静止重发(host 时钟,与重发用的 CMClockGetHostTimeClock 同源)。
+            // Cache the last frame + delivery time for idle resend (host clock, same source as the CMClockGetHostTimeClock the resend uses).
             if let pb = CMSampleBufferGetImageBuffer(sampleBuffer) {
                 lastImageBuffer = pb
                 lastDeliverySeconds = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds

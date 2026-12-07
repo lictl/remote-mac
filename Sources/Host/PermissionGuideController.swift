@@ -1,13 +1,15 @@
 import AppKit
 
-/// 被控端权限引导窗:逐项显示状态 + 「去授权」直达系统设置,底部「重新启动RemoteMac」。
+/// Host permission guide window: shows each permission's status, a "Grant..." button that opens
+/// System Settings directly, and "Restart RemoteMac" at the bottom.
 ///
-/// 屏幕录制授权后必须重启进程才生效。重启有两条路,都能回到这里继续:
-///   - 点本窗口的「重新启动RemoteMac」;
-///   - 系统设置里勾选后,macOS 自己弹的「退出并重新打开」。
-/// 角色已记住(`AppLifecycle.savedRole`),重启后直接以被控端启动;权限仍缺 → 引导窗再次出现,齐了 → 弹出被控端窗口。
+/// Screen Recording only takes effect after the process restarts. Either restart path comes back here:
+///   - clicking "Restart RemoteMac" in this window;
+///   - macOS's own "Quit & Reopen" prompt after toggling it on in System Settings.
+/// The role is remembered (`AppLifecycle.savedRole`), so after a restart we launch straight into
+/// the host; permissions still missing → the guide shows again, all granted → the host window opens.
 final class PermissionGuideController: NSObject, NSWindowDelegate {
-    /// 用户点「完成」(必需权限已齐)时回调;参数为是否开启登录时启动。
+    /// Called when the user clicks "Done" (required permissions granted); the argument says whether to enable launch at login.
     var onDone: ((_ launchAtLogin: Bool) -> Void)?
 
     private var window: NSWindow!
@@ -17,7 +19,7 @@ final class PermissionGuideController: NSObject, NSWindowDelegate {
     private var doneButton: NSButton!
     private var relaunchButton: NSButton!
     private var pollTimer: Timer?
-    /// 本次进程内点过「去授权」的屏幕录制:系统状态要重启后才变,提示用户重启。
+    /// "Grant..." was clicked for Screen Recording in this process: the system status only changes after a restart, so prompt the user to restart.
     private var requestedScreenRecording = false
 
     var isVisible: Bool { window?.isVisible ?? false }
@@ -37,7 +39,7 @@ final class PermissionGuideController: NSObject, NSWindowDelegate {
         window?.orderOut(nil)
     }
 
-    // MARK: - 构建
+    // MARK: - Build
 
     private func build() {
         let w: CGFloat = 480, h: CGFloat = 420, pad: CGFloat = 24
@@ -95,7 +97,7 @@ final class PermissionGuideController: NSObject, NSWindowDelegate {
         content.addSubview(footnote)
 
         loginCheckbox = NSButton(checkboxWithTitle: String(localized: "Start the Host at login (stays in the menu bar)"), target: nil, action: nil)
-        loginCheckbox.state = .on   // 推荐默认开:被控端的意义就是人不在跟前时也能连
+        loginCheckbox.state = .on   // on by default: the point of a host is being reachable when nobody is at it
         loginCheckbox.frame = NSRect(x: pad, y: 58, width: w - pad * 2, height: 20)
         content.addSubview(loginCheckbox)
 
@@ -116,11 +118,11 @@ final class PermissionGuideController: NSObject, NSWindowDelegate {
         content.addSubview(doneButton)
     }
 
-    // MARK: - 状态
+    // MARK: - Status
 
     private func startPolling() {
         pollTimer?.invalidate()
-        // 授权在系统设置里完成,app 收不到通知 → 每秒查一次(窗口显示期间)。
+        // Granting happens in System Settings and the app gets no notification → check every second while the window is shown.
         let t = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in self?.refresh() }
         RunLoop.main.add(t, forMode: .common)
         pollTimer = t
@@ -150,7 +152,7 @@ final class PermissionGuideController: NSObject, NSWindowDelegate {
         }
     }
 
-    // MARK: - 动作
+    // MARK: - Actions
 
     @objc private func grantTapped(_ sender: NSButton) {
         let permission = HostPermission.allCases[sender.tag]

@@ -1,15 +1,18 @@
 import Foundation
 
-/// 跟踪"按下未抬起"的键与鼠标键,供会话结束/失焦时补发抬起 —— 防止被控端卡键(⌘/⇧ 常按、拖拽不松)。
+/// Tracks keys and mouse buttons that are down but not yet released, so releases can be sent when
+/// a session ends or loses focus. Prevents stuck input on the host (⌘/⇧ held, drags that never let go).
 ///
-/// 两端各用一份:
-/// - 控制端:记录**已发出**的输入;会话窗失焦/关闭时把补发的抬起事件发给被控端(此后的真实 keyUp 会落到本机)。
-/// - 被控端:记录**已注入**的输入;会话断开/被替换时直接本地注入抬起(链路断了,控制端的抬起永远到不了)。
+/// Each side keeps one:
+/// - Client: records input it **sent**; when the session window loses focus or closes, it sends
+///   the synthesized releases to the host (the real keyUp will land on the local Mac after that).
+/// - Host: records input it **injected**; when the session drops or is replaced, it injects the
+///   releases locally (the link is gone, so the client's releases will never arrive).
 ///
-/// Caps Lock 是锁定态而非"按住",不跟踪(补发会把用户的大写锁定翻转)。
+/// Caps Lock is a lock state, not "held", so it isn't tracked (a synthesized release would toggle the user's caps lock).
 struct HeldInputTracker {
     private static let capsLock: UInt16 = 57
-    /// 修饰键虚拟键码:⌘ 55/54、⇧ 56/60、⌥ 58/61、⌃ 59/62、fn 63。
+    /// Modifier virtual key codes: ⌘ 55/54, ⇧ 56/60, ⌥ 58/61, ⌃ 59/62, fn 63.
     private static let modifierKeys: Set<UInt16> = [54, 55, 56, 58, 59, 60, 61, 62, 63]
 
     private(set) var keys: Set<UInt16> = []
@@ -29,7 +32,8 @@ struct HeldInputTracker {
         }
     }
 
-    /// 生成所有补发的抬起事件并清空:先普通键,再修饰键(避免普通键抬起时被当成带修饰的组合),最后鼠标键。
+    /// Produces all synthesized release events and clears the state: plain keys first, then
+    /// modifiers (so a plain key's release isn't read as a modified combo), then mouse buttons.
     mutating func releaseAll() -> [InputEvent] {
         let plain = keys.subtracting(Self.modifierKeys).sorted()
         let mods = keys.intersection(Self.modifierKeys).sorted()

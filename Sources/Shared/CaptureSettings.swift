@@ -7,7 +7,7 @@ struct CaptureSettings {
     var height: Int
     var fps: Int
     var showsCursor: Bool
-    /// 是否同时抓系统音频(被控机正在播放的声音)。需屏幕录制权限(无需额外音频权限)。
+    /// Whether to also capture system audio (whatever the host is playing). Needs Screen Recording permission (no extra audio permission).
     var capturesAudio: Bool
     var audioSampleRate: Int
     var audioChannels: Int
@@ -30,7 +30,7 @@ struct CaptureSettings {
             config.capturesAudio = true
             config.sampleRate = audioSampleRate
             config.channelCount = audioChannels
-            // 不排除本进程音频:被控机上任意 App 的声音都要传过去。
+            // Don't exclude this process's audio: sound from any app on the host must be sent.
             config.excludesCurrentProcessAudio = false
         }
         return config

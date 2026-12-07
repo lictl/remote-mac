@@ -6,12 +6,12 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-# 端口 7777;改端口同时改两端 relay.conf / REMOTEMAC_RELAY
+# Port 7777; if you change it, also change relay.conf / REMOTEMAC_RELAY on both ends
 ExecStart=/usr/bin/python3 /root/remotemac-relay.py 7777
 Restart=always
 RestartSec=2
 User=root
-# 轻量硬化:relay 只需网络,不写文件系统
+# Light hardening: the relay needs only the network and never writes the filesystem
 NoNewPrivileges=true
 ProtectSystem=full
 PrivateTmp=true

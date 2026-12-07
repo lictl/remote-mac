@@ -1,20 +1,22 @@
 import VideoToolbox
 import CoreMedia
 
-/// VideoToolbox HEVC 硬件编码封装。
+/// VideoToolbox HEVC hardware encoder wrapper.
 ///
-/// 输入 NV12 `CVPixelBuffer`,输出网络就绪的 `VideoFramePacket`(关键帧携带 VPS/SPS/PPS)。
-/// 低延迟实时档:RealTime + 关闭帧重排,保证编码即出帧、PTS 单调。
+/// Takes NV12 `CVPixelBuffer`s and outputs network-ready `VideoFramePacket`s (keyframes carry VPS/SPS/PPS).
+/// Low-latency real-time profile: RealTime + frame reordering off, so each frame is emitted as soon
+/// as it's encoded and PTS is monotonic.
 final class HEVCEncoder {
     var onPacket: ((VideoFramePacket) -> Void)?
 
-    /// 平均码率(bps)。局域网默认 20Mbps;外网由 AppDelegate 在 setup 前调低(默认 4Mbps)以适配蜂窝/上行受限。
+    /// Average bitrate (bps). 20Mbps by default on the LAN; for WAN, AppDelegate lowers it before setup (default 4Mbps) for cellular/limited uplinks.
     var bitRate: Int = 20_000_000
-    /// 关键帧最大间隔(帧)。外网调小(如 30)→ 丢帧/新连入后更快恢复(代价是码率占用略升)。
+    /// Max keyframe interval (frames). Lower for WAN (e.g. 30) → faster recovery after drops/new joins (at a slightly higher bitrate).
     var maxKeyFrameInterval: Int = 120
 
-    /// 会话与其尺寸。encode 在捕获队列、stop/updateBitRate 可能在主线程 → 用锁保护属性存取
-    /// (拿到的 session 引用因 ARC retain 不会 UAF;已失效会话上的 VT 调用只会返回错误码,不崩)。
+    /// Session and its size. encode runs on the capture queue, stop/updateBitRate may run on the main
+    /// thread → a lock guards property access (the session reference we take is retained by ARC, so no
+    /// use-after-free; VT calls on an invalidated session just return an error code, they don't crash).
     private let sessionLock = NSLock()
     private var session: VTCompressionSession?
     private var sessionWidth = 0
@@ -23,18 +25,18 @@ final class HEVCEncoder {
     func encode(_ pixelBuffer: CVPixelBuffer, pts: CMTime, forceKeyframe: Bool = false) {
         let w = CVPixelBufferGetWidth(pixelBuffer), h = CVPixelBufferGetHeight(pixelBuffer)
         sessionLock.lock()
-        // 分辨率变化(如被控机改了显示器分辨率)→ 旧会话尺寸不符,重建。
+        // Resolution changed (e.g. the host changed its display resolution) → old session size is wrong, rebuild.
         if let s = session, sessionWidth != w || sessionHeight != h {
             VTCompressionSessionCompleteFrames(s, untilPresentationTimeStamp: .invalid)
             VTCompressionSessionInvalidate(s)
             session = nil
-            NSLog("[RemoteMac] 输入尺寸变化 %dx%d → %dx%d,重建编码器", sessionWidth, sessionHeight, w, h)
+            NSLog("[RemoteMac] Input size changed %dx%d → %dx%d, rebuilding encoder", sessionWidth, sessionHeight, w, h)
         }
         if session == nil { setup(width: w, height: h) }
         let session = self.session
         sessionLock.unlock()
         guard let session else { return }
-        // 静止重发时强制关键帧:新连入的控制端无需等下一个关键帧即可解出画面。
+        // Force a keyframe on idle resends: a newly joined client can decode a picture without waiting for the next keyframe.
         let frameProps: CFDictionary? = forceKeyframe
             ? [kVTEncodeFrameOptionKey_ForceKeyFrame: kCFBooleanTrue] as CFDictionary : nil
         VTCompressionSessionEncodeFrame(
@@ -56,7 +58,7 @@ final class HEVCEncoder {
         VTCompressionSessionInvalidate(s)
     }
 
-    /// 在**活动会话上**动态改码率(自适应码率用,无需重建会话)。线程安全(VTSessionSetProperty)。
+    /// Changes bitrate **on the live session** (for adaptive bitrate, no session rebuild). Thread-safe (VTSessionSetProperty).
     func updateBitRate(_ bps: Int) {
         sessionLock.lock()
         bitRate = bps
@@ -69,11 +71,12 @@ final class HEVCEncoder {
         VTSessionSetProperty(session, key: kVTCompressionPropertyKey_DataRateLimits, value: limits)
     }
 
-    /// 仅在持有 `sessionLock` 时调用(由 encode 调)。
+    /// Call only while holding `sessionLock` (called from encode).
     private func setup(width: Int, height: Int) {
         var s: VTCompressionSession?
-        // 低延迟码控(EnableLowLatencyRateControl):苹果为实时/会议场景设计,
-        // 显著降低编码缓冲与延迟。放在 encoderSpecification 里、建会话时指定。
+        // Low-latency rate control (EnableLowLatencyRateControl): Apple designed it for real-time/
+        // conferencing; it greatly reduces encoder buffering and latency. Must go in
+        // encoderSpecification at session creation.
         let encoderSpec: [CFString: Any] = [
             kVTVideoEncoderSpecification_EnableLowLatencyRateControl: kCFBooleanTrue as Any
         ]
@@ -83,30 +86,30 @@ final class HEVCEncoder {
             imageBufferAttributes: nil, compressedDataAllocator: nil,
             outputCallback: nil, refcon: nil, compressionSessionOut: &s)
         guard createStatus == noErr, let s else {
-            NSLog("[RemoteMac] VTCompressionSessionCreate 失败: \(createStatus)")
+            NSLog("[RemoteMac] VTCompressionSessionCreate failed: \(createStatus)")
             return
         }
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
-        // 苹果"超低延迟会议/云游戏"推荐配置的另外两项:告知实时帧率、编码速度优先于画质。
+        // Two more items from Apple's recommended "ultra-low-latency conferencing/cloud gaming" setup: declare the real-time frame rate, and prefer encoding speed over quality.
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: 60 as CFNumber)
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanTrue)
-        // 不让编码器攒帧:编一帧立即出一帧,去掉管线缓冲带来的额外延迟。
+        // Don't let the encoder hold frames: emit each frame as soon as it's encoded, removing pipeline-buffer latency.
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxFrameDelayCount, value: 0 as CFNumber)
-        // 实时优先,不为省电牺牲延迟。
+        // Real-time first: don't trade latency for power savings.
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaximizePowerEfficiency, value: kCFBooleanFalse)
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxKeyFrameInterval, value: maxKeyFrameInterval as CFNumber)
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AverageBitRate, value: bitRate as CFNumber)
-        // 外网低码率时,给数据率上限做硬约束(避免突发关键帧瞬时撑爆窄链路)。
-        let cap = bitRate + bitRate / 2  // 1.5x 容忍
-        let limits = [cap / 8, 1] as CFArray   // [字节数/秒, 1秒窗口]
+        // At low WAN bitrates, hard-cap the data rate (so a burst keyframe doesn't momentarily swamp a narrow link).
+        let cap = bitRate + bitRate / 2  // 1.5x headroom
+        let limits = [cap / 8, 1] as CFArray   // [bytes/sec, 1-second window]
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_DataRateLimits, value: limits)
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ProfileLevel, value: kVTProfileLevel_HEVC_Main_AutoLevel)
         VTCompressionSessionPrepareToEncodeFrames(s)
         session = s
         sessionWidth = width
         sessionHeight = height
-        NSLog("[RemoteMac] 编码器就绪 %dx%d 低延迟码控", width, height)
+        NSLog("[RemoteMac] Encoder ready %dx%d, low-latency rate control", width, height)
     }
 
     private func handleEncoded(_ sbuf: CMSampleBuffer) {
@@ -117,8 +120,9 @@ final class HEVCEncoder {
             block, atOffset: 0, lengthAtOffsetOut: &lengthAtOffset,
             totalLengthOut: &totalLength, dataPointerOut: &dataPtr) == noErr,
             let dataPtr, totalLength > 0 else { return }
-        // CMBlockBuffer 可能由多段不连续内存组成:dataPtr 只保证 lengthAtOffset 字节连续。
-        // 直接按 totalLength 读会越界 → 仅在整块连续时走零拷贝指针,否则逐段拷出。
+        // A CMBlockBuffer may consist of several non-contiguous segments: dataPtr is only contiguous
+        // for lengthAtOffset bytes. Reading totalLength from it would overrun → use the zero-copy
+        // pointer only when the whole block is contiguous, otherwise copy the segments out.
         let nalData: Data
         if lengthAtOffset == totalLength {
             nalData = Data(bytes: dataPtr, count: totalLength)

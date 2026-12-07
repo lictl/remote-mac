@@ -15,19 +15,19 @@ final class AACCodecTests: XCTestCase {
         return buf
     }
 
-    /// 编码 → 解码往返:产出可解的 1024 帧 PCM、有能量(非静音)、样本有限。验证整条 AAC 管线打通。
+    /// Encode → decode round trip: yields decodable 1024-frame PCM with energy (not silence) and finite samples. Verifies the whole AAC pipeline works.
     func test_aac_encodeDecode_roundTrip_producesPlausiblePCM() throws {
         let codec = try XCTUnwrap(AACCodec(sampleRate: 48000, channels: 2, interleavedInput: false))
         let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, channels: 2, interleaved: false)!
         var phase = 0.0
         var aacPackets: [Data] = []
-        for _ in 0..<20 {   // 喂 ~20 块越过 priming
+        for _ in 0..<20 {   // feed ~20 blocks to get past priming
             aacPackets.append(contentsOf: codec.encode(sineBuffer(fmt, frames: 1024, freq: 440, phase: &phase)))
         }
-        XCTAssertFalse(aacPackets.isEmpty, "编码应产出 AAC 包")
+        XCTAssertFalse(aacPackets.isEmpty, "encoding should produce AAC packets")
         for p in aacPackets {
             XCTAssertGreaterThan(p.count, 0)
-            XCTAssertLessThan(p.count, 8192, "AAC 包应远小于等量未压缩 PCM(1024*2*4)")
+            XCTAssertLessThan(p.count, 8192, "an AAC packet should be far smaller than the equivalent uncompressed PCM (1024*2*4)")
         }
 
         let dec = try XCTUnwrap(AACCodec(sampleRate: 48000, channels: 2, interleavedInput: false))
@@ -44,11 +44,11 @@ final class AACCodecTests: XCTestCase {
             }
             decodedAny = true
         }
-        XCTAssertTrue(decodedAny, "应能解出 PCM")
-        XCTAssertGreaterThan(maxAbs, 0.05, "440Hz 正弦解码后应有明显能量")
+        XCTAssertTrue(decodedAny, "should decode PCM")
+        XCTAssertGreaterThan(maxAbs, 0.05, "a decoded 440Hz sine should have clear energy")
     }
 
-    /// 压缩比应明显 > 8x(未压缩 8192 字节/1024帧立体声 → AAC ~数百字节)。
+    /// The compression ratio should be well above 8x (uncompressed 8192 bytes per 1024-frame stereo block → AAC a few hundred bytes).
     func test_aac_compressionRatio_isLarge() throws {
         let codec = try XCTUnwrap(AACCodec(sampleRate: 48000, channels: 2, interleavedInput: false))
         let fmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, channels: 2, interleaved: false)!
@@ -59,6 +59,6 @@ final class AACCodecTests: XCTestCase {
         let packetsCount = try XCTUnwrap(packets > 0 ? packets : nil)
         let pcmBytes = packetsCount * 1024 * 2 * 4
         let ratio = Double(pcmBytes) / Double(totalAAC)
-        XCTAssertGreaterThan(ratio, 8.0, "压缩比应 > 8x,实际 \(ratio)")
+        XCTAssertGreaterThan(ratio, 8.0, "compression ratio should be > 8x, got \(ratio)")
     }
 }

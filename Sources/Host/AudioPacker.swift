@@ -1,15 +1,19 @@
 import AVFoundation
 import CoreMedia
 
-/// 把 SCStream 的音频 `CMSampleBuffer` 打成网络就绪的 `AudioPacket`。
+/// Packs SCStream's audio `CMSampleBuffer`s into network-ready `AudioPacket`s.
 ///
-/// 默认 **AAC 压缩**(~128kbps,省外网带宽);`useAAC=false` 退回**未压缩交织 Float32**(局域网/兜底,
-/// 与历史一致、最稳)。一个音频 CMSampleBuffer 经 AAC 编码可能产出 0..N 个包(每包 1024 样本),故返回数组。
+/// **AAC** by default (~128kbps, saves WAN bandwidth); `useAAC=false` falls back to
+/// **uncompressed interleaved Float32** (LAN/fallback, the historical and most stable path).
+/// One audio CMSampleBuffer can encode to 0..N AAC packets (1024 samples each), hence the array.
 ///
-/// ⚠️ PCM 提取不假定布局:SCStream 一般给**非交织(planar)Float32**,个别机型/系统给**交织**;按
-/// `format.isInterleaved` 分流(交织缓冲 chans[1] 越界会爆音/崩)。非 Float32 直接记日志丢弃(便于真机定位无声)。
+/// ⚠️ PCM extraction assumes no layout: SCStream usually delivers **non-interleaved (planar)
+/// Float32**, but some machines/OS versions deliver **interleaved**. Branch on
+/// `format.isInterleaved` (indexing chans[1] on an interleaved buffer goes out of bounds and
+/// crackles or crashes). Non-Float32 is logged and dropped (helps diagnose silence on real hardware).
 ///
-/// 有状态(AAC 编码器跨帧留存尾部样本),只在捕获音频队列(串行)调用,无需加锁。
+/// Stateful (the AAC encoder holds trailing samples across frames); called only on the serial
+/// audio capture queue, so no locking.
 final class AudioPacker {
     private let useAAC: Bool
     private var codec: AACCodec?
@@ -21,13 +25,13 @@ final class AudioPacker {
         guard sb.isValid,
               let fmtDesc = CMSampleBufferGetFormatDescription(sb),
               let asbdPtr = CMAudioFormatDescriptionGetStreamBasicDescription(fmtDesc) else {
-            NSLog("[RemoteMac][音频] pack 失败:无效样本/无格式描述")
+            NSLog("[RemoteMac][Audio] pack failed: invalid sample or no format description")
             return []
         }
         let asbd = asbdPtr.pointee
         if !loggedFormat {
             loggedFormat = true
-            NSLog("[RemoteMac][音频] 首帧 ASBD: %.0fHz ch=%u bits=%u flags=0x%x codec=%@",
+            NSLog("[RemoteMac][Audio] First frame ASBD: %.0fHz ch=%u bits=%u flags=0x%x codec=%@",
                   asbd.mSampleRate, asbd.mChannelsPerFrame, asbd.mBitsPerChannel, asbd.mFormatFlags,
                   useAAC ? "AAC" : "PCM")
         }
@@ -35,20 +39,20 @@ final class AudioPacker {
         let channels = Int(asbd.mChannelsPerFrame)
         guard frames > 0, channels > 0 else { return [] }
 
-        let srcFormat = AVAudioFormat(cmAudioFormatDescription: fmtDesc)   // 非可失败初始化器
+        let srcFormat = AVAudioFormat(cmAudioFormatDescription: fmtDesc)   // non-failable initializer
         guard let pcm = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: AVAudioFrameCount(frames)) else {
-            NSLog("[RemoteMac][音频] pack 失败:AVAudioPCMBuffer 建立失败")
+            NSLog("[RemoteMac][Audio] pack failed: could not create AVAudioPCMBuffer")
             return []
         }
         pcm.frameLength = AVAudioFrameCount(frames)
         let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(
             sb, at: 0, frameCount: Int32(frames), into: pcm.mutableAudioBufferList)
         guard status == noErr else {
-            NSLog("[RemoteMac][音频] pack 失败:拷 PCM status=%d", status)
+            NSLog("[RemoteMac][Audio] pack failed: PCM copy status=%d", status)
             return []
         }
         guard srcFormat.commonFormat == .pcmFormatFloat32 else {
-            NSLog("[RemoteMac][音频] pack 失败:非 Float32(commonFormat=%ld),本帧丢弃", srcFormat.commonFormat.rawValue)
+            NSLog("[RemoteMac][Audio] pack failed: not Float32 (commonFormat=%ld), dropping frame", srcFormat.commonFormat.rawValue)
             return []
         }
 
@@ -56,7 +60,7 @@ final class AudioPacker {
         let rate = UInt32(asbd.mSampleRate.rounded())
 
         if useAAC {
-            // 复用/构建匹配当前格式的 AAC 编码器(直接喂捕获的 PCM buffer)。
+            // Reuse or build an AAC encoder matching the current format (fed the captured PCM buffer directly).
             if codec == nil || codec!.sampleRate != srcFormat.sampleRate || codec!.channels != AVAudioChannelCount(channels) {
                 codec = AACCodec(sampleRate: srcFormat.sampleRate,
                                    channels: AVAudioChannelCount(channels),
@@ -74,18 +78,18 @@ final class AudioPacker {
         }
     }
 
-    /// 统一产出交织 Float32 Data,按布局分流:已交织→整段拷贝;非交织→反交织。
+    /// Always produces interleaved Float32 Data, by layout: interleaved → copy as is; non-interleaved → interleave.
     private static func toInterleavedFloat32(_ buf: AVAudioPCMBuffer, channels: Int, frames: Int) -> Data? {
         let byteCount = frames * channels * 4
         if buf.format.isInterleaved {
             let abl = buf.audioBufferList.pointee
             guard abl.mNumberBuffers >= 1, let mData = abl.mBuffers.mData else {
-                NSLog("[RemoteMac][音频] 交织帧无数据指针,丢弃"); return nil
+                NSLog("[RemoteMac][Audio] Interleaved frame has no data pointer, dropping"); return nil
             }
             return Data(bytes: mData, count: min(byteCount, Int(abl.mBuffers.mDataByteSize)))
         } else {
             guard let chans = buf.floatChannelData else {
-                NSLog("[RemoteMac][音频] 非交织但无 floatChannelData,丢弃"); return nil
+                NSLog("[RemoteMac][Audio] Non-interleaved but no floatChannelData, dropping"); return nil
             }
             var out = Data(count: byteCount)
             out.withUnsafeMutableBytes { raw in

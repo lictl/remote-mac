@@ -1,11 +1,12 @@
 import Foundation
 
-/// 视频帧回执(Client→Host,magic `ZKAK`):控制端每收到一帧视频就回报它的 PTS。
-/// 线格式:`magic(4B) | pts(8B 大端 Int64,微秒,与 VideoFramePacket.pts 相同)`。
+/// Video frame ack (Client→Host, magic `ZKAK`): the client reports the PTS of every video frame it receives.
+/// Wire format: `magic(4B) | pts(8B big-endian Int64, microseconds, same as VideoFramePacket.pts)`.
 ///
-/// Host 据此知道"发出去的帧有多少还在路上"(`VideoPacer`):在途太久 = 链路(局域网 Wi-Fi /
-/// 中转上下行)正在排队 → 暂停**编码**新帧,而不是把帧继续堆进发送缓冲——堆进去的每一帧
-/// 都会让之后所有画面多等一截(拖窗口时的"跟手延迟")。回执也顺带给出实测往返时延。
+/// This tells the host how many sent frames are still in flight (`VideoPacer`). Frames in flight
+/// too long mean the link (LAN Wi-Fi / relay up- or downlink) is queueing → pause **encoding** new
+/// frames rather than piling them into the send buffer: every frame piled in delays all later
+/// frames (the lag you feel when dragging a window). Acks also yield a measured round-trip time.
 enum FrameAck {
     static let magic: [UInt8] = [0x5A, 0x4B, 0x41, 0x4B] // "ZKAK"
 
@@ -22,16 +23,18 @@ enum FrameAck {
     }
 }
 
-/// 发送端视频节流:基于帧回执的"在途时长"决定是否跳过编码下一帧。
+/// Sender-side video pacing: decides from ack-measured in-flight time whether to skip encoding the next frame.
 ///
-/// - 每发出一帧记 (pts, 发送时刻);收到回执 pts → 弹出所有 ≤ pts 的记录(中转丢掉的帧随之出队),
-///   并得到一个往返样本。
-/// - 最老在途帧的等待时长 > 基线往返(近期最小值)+ `slack` → 链路在排队 → `shouldSkip` 为真。
-///   跳过的是**编码前**的帧,参考链不断,控制端不会花屏。
-/// - 拥塞解除且期间跳过过帧 → `didAck` 返回 true,提示上层立即补发最新画面(否则拖动结束时
-///   最后一帧被跳过,要等静止重发才对齐)。
+/// - Each sent frame records (pts, send time); an ack for pts pops every record ≤ pts (frames the
+///   relay dropped go with them) and yields one round-trip sample.
+/// - Oldest in-flight frame waiting > baseline RTT (recent minimum) + `slack` → the link is
+///   queueing → `shouldSkip` is true. Frames are skipped **before encoding**, so the reference
+///   chain stays intact and the client never shows corruption.
+/// - Congestion clears after frames were skipped → `didAck` returns true, telling the caller to
+///   resend the latest picture now (otherwise the last frame of a drag is skipped and the
+///   picture only catches up on the idle resend).
 ///
-/// 线程:didSend(编码回调线程)、didAck(网络队列)、shouldSkip(捕获队列)→ 全部加锁。
+/// Threads: didSend (encoder callback thread), didAck (network queue), shouldSkip (capture queue) → all locked.
 final class VideoPacer {
     struct Stats { var minRTT: Double?; var lastRTT: Double?; var inFlight: Int; var skipped: Int }
 
@@ -49,8 +52,9 @@ final class VideoPacer {
     private var skippedTotal = 0
     private var skippedSinceSend = false
     private static let maxTracked = 600
-    /// 本会话还没收到过任何回执、且首帧已发出超过此时长 → 认为对端不回执(旧版本),停用节流,
-    /// 否则会永远跳帧、画面冻住。收到任一回执即恢复。
+    /// No ack yet this session and the first frame went out longer ago than this → assume the
+    /// peer does not ack (older version) and disable pacing; otherwise we would skip frames forever
+    /// and freeze the picture. Any ack re-enables it.
     private static let noAckGiveUp: TimeInterval = 2
     private var acked = false
     private var disabled = false
@@ -64,7 +68,7 @@ final class VideoPacer {
         self.windowStart = now()
     }
 
-    /// 新会话:清空在途与基线(链路可能换了)。
+    /// New session: clear in-flight records and the baseline (the link may have changed).
     func reset() {
         lock.lock(); defer { lock.unlock() }
         inFlight.removeAll()
@@ -82,7 +86,7 @@ final class VideoPacer {
         skippedSinceSend = false
     }
 
-    /// 记录回执;返回 true = 刚从拥塞恢复且期间跳过过帧,应立即补发最新画面。
+    /// Records an ack. Returns true if congestion just cleared after frames were skipped; resend the latest picture now.
     @discardableResult
     func didAck(pts: Int64) -> Bool {
         lock.lock(); defer { lock.unlock() }
@@ -93,7 +97,7 @@ final class VideoPacer {
         acked = true
         disabled = false
         lastRTT = rtt
-        // 基线 = 滑动窗口内最小往返(窗口滚动时用上一窗的最小值,适应链路变化)。
+        // Baseline = minimum RTT in a sliding window (on rollover, take the previous window's minimum to track link changes).
         windowMin = min(windowMin ?? rtt, rtt)
         minRTT = min(minRTT ?? rtt, rtt)
         if t - windowStart > baselineWindow {
@@ -104,7 +108,7 @@ final class VideoPacer {
         return skippedSinceSend && !congestedLocked(at: t)
     }
 
-    /// 是否应跳过(不编码)这一帧。为真时记一次跳帧。
+    /// Whether to skip (not encode) this frame. Counts a skip when true.
     func shouldSkip() -> Bool {
         lock.lock(); defer { lock.unlock() }
         guard congestedLocked(at: now()) else { return false }
@@ -123,7 +127,7 @@ final class VideoPacer {
         if !acked && t - oldest.sentAt > Self.noAckGiveUp {
             disabled = true
             inFlight.removeAll()
-            NSLog("[RemoteMac] 控制端不回执视频帧(旧版本?),停用发送节流")
+            NSLog("[RemoteMac] Client does not ack video frames (older version?), disabling send pacing")
             return false
         }
         let limit = minRTT.map { $0 + slack } ?? initialLimit

@@ -1,28 +1,31 @@
 import Foundation
 
-/// 防止系统/显示器空闲休眠 —— 远程被控的 Host 必须常醒:
-/// 人在外面想连时若 Studio 已进系统睡眠,中转上根本没有 Host 在场,连不上;
-/// 且显示器睡眠会让 ScreenCaptureKit 停止出帧(合成器不再绘制)→ 画面冻结。
+/// Prevents idle system/display sleep. A remotely controlled host must stay awake:
+/// if the Studio has gone to system sleep when someone away from home wants to connect, there is
+/// no host on the relay at all and the connection fails; and display sleep makes ScreenCaptureKit
+/// stop delivering frames (the compositor stops drawing) → frozen picture.
 ///
-/// 基于 `ProcessInfo.beginActivity`,持有 token 期间生效;`end()` 或 token 释放即恢复正常电源策略。
-/// 注意:这只挡**空闲**休眠;用户手动合盖/选「睡眠」仍会睡(符合预期,不强行违抗用户意图)。
+/// Built on `ProcessInfo.beginActivity`; active while the token is held. `end()` or releasing the
+/// token restores the normal power policy.
+/// Note: this only blocks **idle** sleep; closing the lid or choosing "Sleep" still sleeps
+/// (intended: we don't override the user's explicit intent).
 final class SleepInhibitor {
     private var token: NSObjectProtocol?
 
-    /// 开始阻止空闲休眠(幂等:已持有则不重复申请)。
+    /// Starts blocking idle sleep (idempotent: no second request if already held).
     func begin(reason: String) {
         guard token == nil else { return }
         token = ProcessInfo.processInfo.beginActivity(
             options: [.idleSystemSleepDisabled, .idleDisplaySleepDisabled],
             reason: reason)
-        NSLog("[RemoteMac] 已阻止空闲休眠(远控常驻):%@", reason)
+        NSLog("[RemoteMac] Idle sleep blocked (resident remote control): %@", reason)
     }
 
-    /// 恢复正常电源策略。
+    /// Restores the normal power policy.
     func end() {
         if let token {
             ProcessInfo.processInfo.endActivity(token)
-            NSLog("[RemoteMac] 已恢复电源策略(解除防休眠)")
+            NSLog("[RemoteMac] Power policy restored (sleep no longer blocked)")
         }
         token = nil
     }

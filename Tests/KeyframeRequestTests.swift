@@ -11,13 +11,13 @@ final class KeyframeRequestTests: XCTestCase {
     }
 
     func test_rejectsWrongMagicAndLength() {
-        XCTAssertFalse(KeyframeRequest.isRequest(Data([0x5A, 0x4B, 0x4B, 0x00])))   // magic 不符
-        XCTAssertFalse(KeyframeRequest.isRequest(Data([0x5A, 0x4B, 0x4B])))         // 太短
-        XCTAssertFalse(KeyframeRequest.isRequest(KeyframeRequest.encode() + [0]))   // 带尾巴
-        XCTAssertFalse(KeyframeRequest.isRequest(Data()))                           // 空
+        XCTAssertFalse(KeyframeRequest.isRequest(Data([0x5A, 0x4B, 0x4B, 0x00])))   // wrong magic
+        XCTAssertFalse(KeyframeRequest.isRequest(Data([0x5A, 0x4B, 0x4B])))         // too short
+        XCTAssertFalse(KeyframeRequest.isRequest(KeyframeRequest.encode() + [0]))   // trailing bytes
+        XCTAssertFalse(KeyframeRequest.isRequest(Data()))                           // empty
     }
 
-    /// 带非零 startIndex 的切片也能正确判定(Data 切片索引基防御)。
+    /// A slice with a nonzero startIndex is also judged correctly (guards against Data slice index bases).
     func test_sliceWithNonZeroStartIndex() {
         let padded = Data([0xFF]) + KeyframeRequest.encode()
         XCTAssertTrue(KeyframeRequest.isRequest(padded.dropFirst()))

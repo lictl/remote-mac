@@ -1,21 +1,26 @@
 import AppKit
 import AppUpdater
 
-/// 自动更新:从本仓库的 GitHub Releases 检查新版(mxcl/AppUpdater)。
+/// Automatic updates: checks this repository's GitHub Releases for a newer version (mxcl/AppUpdater).
 ///
-/// 发布约定(见 scripts/release.sh):每个 release 带一个 `remote-mac-<版本>.dmg`,DMG 顶层只有 `RemoteMac.app`。
-/// AppUpdater 只装与当前 app **同一 Developer ID 团队、同一签名标识与 bundle ID** 的候选包,
-/// 所以 ad-hoc 签名的开发构建可以检查,但装不上。
+/// Release convention (see scripts/release.sh): every release carries a `remote-mac-<version>.dmg`
+/// whose top level contains only `RemoteMac.app`.
+/// AppUpdater only installs a candidate with the **same Developer ID team, signing identity and
+/// bundle ID** as the running app,
+/// so ad-hoc-signed development builds can check for updates but can't install them.
 ///
-/// 时机:启动后与之后每小时各看一次「距上次检查是否已满 24 小时」,满了就静默检查(仅 Release 构建);
-/// 菜单「检查更新…」随时手动检查。发现新版先问用户,确认后才下载、替换并重启。
+/// When: at launch and then hourly, it checks whether 24 hours have passed since the last check and,
+/// if so, checks silently (Release builds only);
+/// the “Check for Updates…” menu item checks on demand. A new version is offered to the user first;
+/// it's downloaded, installed and relaunched only after they confirm.
 @MainActor
 final class UpdateController: NSObject {
     static let shared = UpdateController()
 
-    /// 替换 app 前由 AppDelegate 停掉当前角色、并在安装期间禁止「关掉最后一个窗口就退出」。
+    /// Called before the app is replaced: AppDelegate stops the current role and, while installing,
+    /// disables quitting when the last window closes.
     var quiesce: () -> Void = {}
-    /// 安装失败时恢复(旧 app 仍在运行):重新进入启动时的角色。
+    /// Called when installing failed (the old app is still running): re-enter the launch role.
     var resume: () -> Void = {}
 
     private let updater = AppUpdater(owner: "lictl", repo: "remote-mac")
@@ -30,7 +35,8 @@ final class UpdateController: NSObject {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
     }
 
-    /// 开始定期后台检查。开发构建不自动检查(签名对不上,装不了)。
+    /// Starts periodic background checks. Development builds don't check automatically (their
+    /// signature doesn't match, so they couldn't install anything).
     func startAutomaticChecks() {
         #if !DEBUG
         DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in self?.checkIfDue() }
@@ -42,7 +48,7 @@ final class UpdateController: NSObject {
         #endif
     }
 
-    /// 菜单项「检查更新…」(应用菜单、被控端菜单栏菜单共用)。
+    /// The “Check for Updates…” menu item (shared by the app menu and the Host's menu bar menu).
     @objc func checkForUpdates(_ sender: Any?) {
         check(userInitiated: true)
     }
@@ -70,7 +76,7 @@ final class UpdateController: NSObject {
                 if userInitiated { showUpToDate() }
                 return
             }
-            // 自动检查时尊重「跳过此版本」;手动检查总是提示。
+            // Automatic checks respect “Skip This Version”; manual checks always prompt.
             if !userInitiated, UserDefaults.standard.string(forKey: Self.skippedVersionKey) == update.version {
                 await update.discard()
                 return
@@ -101,7 +107,7 @@ final class UpdateController: NSObject {
     private func install(_ update: Update) async {
         let prepared: PreparedUpdate
         do {
-            // 下载并校验(签名、团队、bundle ID);期间 app 照常运行。
+            // Download and verify (signature, team, bundle ID); the app keeps running meanwhile.
             prepared = try await update.prepareInstallation()
         } catch {
             NSLog("[RemoteMac] update download failed: \(error)")
@@ -110,7 +116,7 @@ final class UpdateController: NSObject {
         }
         quiesce()
         do {
-            // 成功时 AppUpdater 自己 terminate 旧实例并启动新版本。
+            // On success AppUpdater terminates the old instance and launches the new version itself.
             try await prepared.installAndRelaunch()
         } catch {
             NSLog("[RemoteMac] update install failed: \(error)")
