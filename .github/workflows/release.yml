@@ -21,7 +21,10 @@ concurrency:
 jobs:
   release:
     name: Build, notarize, publish
-    runs-on: macos-15
+    # Newest stable macOS image (Apple Silicon; universal binaries still include x86_64).
+    # The label moves with each macOS release, so the Xcode used for a release can change
+    # between tags; the build log records it.
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -39,6 +42,11 @@ jobs:
           fi
           [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]] || { echo "::error::bad version '$v'"; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
 
       - name: Install XcodeGen
         run: brew install xcodegen

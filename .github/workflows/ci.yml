@@ -14,9 +14,10 @@ concurrency:
 jobs:
   test:
     name: Build & unit tests (macOS)
-    # macos-15 ships Xcode 16, which can open the project format XcodeGen emits
-    # (Xcode 15.4 on macos-14 fails with "future Xcode project file format (77)").
-    runs-on: macos-15
+    # Newest stable macOS image (Apple Silicon). The label moves to each new macOS over a
+    # 1-2 month rollout, bringing a newer default Xcode; the "Show toolchain" step logs it.
+    # Needs Xcode 16+ (XcodeGen's project format; Xcode 15.4 fails with "format (77)").
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
