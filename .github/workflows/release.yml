@@ -22,10 +22,12 @@ jobs:
   release:
     name: Build, notarize, publish
     runs-on: macos-15
-    env:
-      KEYCHAIN: ${{ runner.temp }}/release.keychain-db
     steps:
       - uses: actions/checkout@v4
+
+      # (runner.temp isn't available in job-level env, so set KEYCHAIN here.)
+      - name: Prepare
+        run: echo "KEYCHAIN=$RUNNER_TEMP/release.keychain-db" >> "$GITHUB_ENV"
 
       - name: Resolve version
         id: version
@@ -65,7 +67,9 @@ jobs:
             -T /usr/bin/codesign -T /usr/bin/security
           rm -f "$RUNNER_TEMP/cert.p12"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kc_pass" "$KEYCHAIN" >/dev/null
-          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          existing="$(security list-keychains -d user | tr -d '"' | xargs)"
+          # shellcheck disable=SC2086  # intentional word splitting: one argument per keychain
+          security list-keychains -d user -s "$KEYCHAIN" $existing
           security find-identity -v -p codesigning "$KEYCHAIN"
 
       - name: Check certificate expiry
