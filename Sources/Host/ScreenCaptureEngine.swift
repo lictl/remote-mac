@@ -18,8 +18,8 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate {
     var maxDimension: Int?
 
     private var stream: SCStream?
-    private let sampleQueue = DispatchQueue(label: "com.zhikong.capture.samples")
-    private let audioQueue = DispatchQueue(label: "com.zhikong.capture.audio")
+    private let sampleQueue = DispatchQueue(label: "icu.lucas.RemoteMac.capture.samples")
+    private let audioQueue = DispatchQueue(label: "icu.lucas.RemoteMac.capture.audio")
     // 静止重发:缓存最后一帧 + 上次投递时刻(秒,host 时钟);定时器与 .screen 回调同在 sampleQueue,无需加锁。
     private var lastImageBuffer: CVImageBuffer?
     private var lastDeliverySeconds: Double = 0
@@ -51,7 +51,7 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate {
                 let filter = SCContentFilter(display: display, excludingWindows: [])
                 let (w, h) = ScreenCaptureEngine.outputSize(displayW: display.width, displayH: display.height,
                                                             maxDimension: self.maxDimension)
-                if w != display.width { NSLog("[直控] 外网降分辨率 %dx%d → %dx%d", display.width, display.height, w, h) }
+                if w != display.width { NSLog("[RemoteMac] 外网降分辨率 %dx%d → %dx%d", display.width, display.height, w, h) }
                 // showsCursor=false:画面里不含系统光标。Client 端自绘合成光标(零延迟、永远准确),
                 // 避免"被注入移动时系统不渲染光标 → 看不到指针"以及双光标问题。
                 let settings = CaptureSettings(width: w, height: h, fps: 60, showsCursor: false)
@@ -65,7 +65,7 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate {
                 // 音频输出:失败不致命(没声音也能远控),仅记录。
                 if config.capturesAudio {
                     do { try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: self.audioQueue) }
-                    catch { NSLog("[直控] 添加音频输出失败(继续无声): \(error)") }
+                    catch { NSLog("[RemoteMac] 添加音频输出失败(继续无声): \(error)") }
                 }
                 stream.startCapture { [weak self] err in
                     DispatchQueue.main.async {

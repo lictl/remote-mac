@@ -1,8 +1,9 @@
 <div align="center">
-  <img src="assets/logo.png" alt="直控 ZhiKong" width="120" />
-  <h1>直控 ZhiKong</h1>
+  <img src="assets/logo.png" alt="RemoteMac" width="120" />
+  <h1>RemoteMac</h1>
   <p>
-    <a href="https://github.com/gityuantao/zhikong/actions/workflows/ci.yml"><img src="https://github.com/gityuantao/zhikong/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="https://github.com/lictl/remote-mac/actions/workflows/ci.yml"><img src="https://github.com/lictl/remote-mac/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+    <a href="https://github.com/lictl/remote-mac/releases/latest"><img src="https://img.shields.io/github/v/release/lictl/remote-mac" alt="Latest release" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT" /></a>
     <img src="https://img.shields.io/badge/Platform-macOS%2014%2B-blue.svg" alt="Platform: macOS 14+" />
   </p>
@@ -12,8 +13,13 @@ A low-latency, native macOS remote-desktop app: one Mac controls another over LA
 the internet, with end-to-end encryption. Built from scratch with ScreenCaptureKit,
 VideoToolbox (HEVC), and Network.framework — no third-party SDKs.
 
-> **直控** = "direct control". Single app, two roles: **控制端 (Controller)** drives,
-> **被控端 (Host)** shares its screen and accepts input.
+> Single app, two roles: the **Controller** drives, the **Host** shares its screen and accepts
+> input. Available in English and Simplified Chinese (follows the system language).
+> Formerly *直控 (ZhiKong)*.
+
+**Download:** grab the notarized `RemoteMac-x.y.z.zip` from
+[Releases](https://github.com/lictl/remote-mac/releases), unzip, and move `RemoteMac.app` to
+Applications.
 
 ---
 
@@ -28,7 +34,7 @@ VideoToolbox (HEVC), and Network.framework — no third-party SDKs.
 - **Remote control is powerful.** Only run the Host on machines you own and control. Treat the
   room code and pairing secret like credentials.
 - **Security rests on the pairing secret** — see [Security model](#security-model). The in-app
-  generated secret is strong (~99 bits); a custom `ZHIKONG_SECRET` is only as strong as you make it.
+  generated secret is strong (~99 bits); a custom `REMOTEMAC_SECRET` is only as strong as you make it.
   There is no per-connection "allow this person?" prompt yet (the Host gates service behind an
   *"允许远程控制"* toggle).
 
@@ -42,7 +48,7 @@ VideoToolbox (HEVC), and Network.framework — no third-party SDKs.
 - **Latency-first pacing** — the Controller acknowledges every frame. While frames are waiting
   too long in flight (Wi-Fi or relay queueing), the Host skips *encoding* new frames instead of
   piling them into the send buffer, so latency doesn't build up during fast motion such as
-  dragging a window. The Host logs the measured video round trip every 5 s (`[直控][时延]`).
+  dragging a window. The Host logs the measured video round trip every 5 s (`[RemoteMac][latency]`).
 - **LAN with no server** — each Host advertises itself over Bonjour under its Mac's name. The
   Controller lists every Host it finds. Pick one and paste that Host's pairing secret once; the
   Controller remembers it per Host in the Keychain, and paired Hosts show "✓ 已配对". It only
@@ -125,27 +131,52 @@ all inside encrypted v2 `DATA` frames; the relay's own plaintext frames are `ZKR
 
 ```sh
 xcodegen generate
-xcodebuild -project ZhiKong.xcodeproj -scheme ZhiKong \
+xcodebuild -project RemoteMac.xcodeproj -scheme RemoteMac \
            -configuration Debug -derivedDataPath build build
-open build/Build/Products/Debug/ZhiKong.app
+open build/Build/Products/Debug/RemoteMac.app
 ```
 
-> **Signing:** `project.yml` uses manual signing with a local self-signed identity named
-> `ZhiKong Dev`. Either create that identity in Keychain Access, or edit `project.yml` to use
-> `CODE_SIGN_STYLE: Automatic` with your own team (or ad-hoc signing) before building.
+> **Signing:** `project.yml` signs with the project's *Developer ID Application* certificate
+> (team `792V9HMJW3`). Without it, sign ad-hoc by appending
+> `CODE_SIGN_IDENTITY="-" DEVELOPMENT_TEAM=""` to the `xcodebuild` command. macOS then treats
+> each rebuild as a new app, so permissions have to be granted again.
+
+## Releasing
+
+Push a version tag and [`release.yml`](.github/workflows/release.yml) does the rest. It runs
+the tests, builds a universal Release, signs it with Developer ID (hardened runtime and a
+secure timestamp), notarizes and staples it, and publishes `RemoteMac-x.y.z.zip` plus a
+SHA-256 checksum as a GitHub Release:
+
+```sh
+git tag v1.2.3 && git push origin v1.2.3
+```
+
+The same pipeline runs locally with `scripts/release.sh`; see the header of that script for the
+environment variables. The workflow needs these repository secrets:
+
+| Secret | What |
+|---|---|
+| `MACOS_CERT_P12` / `MACOS_CERT_PASSWORD` | Developer ID Application certificate + key (base64 `.p12`) and its password |
+| `NOTARY_KEY_P8` / `NOTARY_KEY_ID` / `NOTARY_ISSUER_ID` | App Store Connect API key (base64 `.p8`), key ID, issuer ID |
+
+The workflow warns when the certificate has fewer than 90 days left. To create or renew it, run
+`scripts/developer-id.sh csr`, upload the request in the Apple Developer portal (Account Holder
+only), then run `scripts/developer-id.sh install <downloaded .cer>`. Builds that are already
+notarized keep working after the certificate expires.
 
 Launch the app and pick a role, or skip the picker with an env var:
 
 ```sh
-ZHIKONG_ROLE=host   open -n build/Build/Products/Debug/ZhiKong.app   # run as Host
-ZHIKONG_ROLE=client open -n build/Build/Products/Debug/ZhiKong.app   # run as Controller
+REMOTEMAC_ROLE=host   open -n build/Build/Products/Debug/RemoteMac.app   # run as Host
+REMOTEMAC_ROLE=client open -n build/Build/Products/Debug/RemoteMac.app   # run as Controller
 ```
 
 **Permissions** (Host machine): *Screen Recording*, *Accessibility* (input injection), and
 optionally *Automation → System Events* (Mission Control / Spaces gestures). Choosing the Host
 role opens a permission guide with a status for each permission and a button that jumps to the
 right System Settings pane. Screen Recording only takes effect after a restart: use the
-guide's **重新启动直控** button or the system's "Quit & Reopen". The app comes back as Host
+guide's **Restart RemoteMac** button or the system's "Quit & Reopen". The app comes back as Host
 and continues where it left off.
 
 ## LAN vs. internet (relay)
@@ -156,15 +187,15 @@ and continues where it left off.
 - **LAN:** no server. The Controller's connect window lists the Hosts on the network by Mac name.
   Secrets are remembered per Host name, so renaming a Host Mac means pasting its secret once more.
 - **Internet:** run the relay on a server both machines can reach, then point the app at it.
-  The relay must be the current `server/zkrelay.py` (protocol v2); older relays reject v2 apps.
+  The relay must be the current `server/remotemac-relay.py` (protocol v2); older relays reject v2 apps.
 
 ```sh
 # on your server
-python3 server/zkrelay.py 7777
-# (or install server/zkrelay.service as a systemd unit for auto-start)
+python3 server/remotemac-relay.py 7777
+# (or install server/remotemac-relay.service as a systemd unit for auto-start)
 ```
 
-Then on **both** Macs, either set env vars or create `~/.zhikong/relay.conf`
+Then on **both** Macs, either set env vars or create `~/.remotemac/relay.conf`
 (see [`server/relay.conf.example`](server/relay.conf.example)):
 
 ```
@@ -178,19 +209,19 @@ setups); it must be identical on both Macs and long and random.
 
 | Variable | Meaning |
 |---|---|
-| `ZHIKONG_ROLE` | `host` or `client` — skip the role picker |
-| `ZHIKONG_LAN` | `1` — force LAN (Bonjour), ignore any relay config |
-| `ZHIKONG_RELAY` | `host:port` — relay address (unset ⇒ LAN) |
-| `ZHIKONG_SECRET` | fixed pairing secret, overriding the in-app (Keychain) one; **never sent to the relay**. Compared case-insensitively, ignoring spaces and `-` |
-| `ZHIKONG_ROOM` | fixed room code (testing; default is dynamic) |
-| `ZHIKONG_ADAPTIVE` | `1` — enable adaptive bitrate |
-| `ZHIKONG_WAN_BITRATE` / `..._MAXDIM` / `..._KEYFRAME` / `..._BITRATE_MAX` | encoder tuning for WAN |
-| `ZHIKONG_AUDIO_PCM` | `1` — disable AAC, send uncompressed audio |
-| `ZHIKONG_SCROLL_SCALE` | scroll speed multiplier on the Host (default `1` = same feel as the Controller's trackpad) |
-| `ZHIKONG_FILL_HEIGHT` | `1` (Controller) — fill the window height and pan at the left/right edges instead of fitting the whole screen in the window |
-| `ZHIKONG_SMOOTH` | `1` (Controller) — use the 25–160 ms jitter buffer instead of display-on-decode (smoother video, more latency) |
+| `REMOTEMAC_ROLE` | `host` or `client` — skip the role picker |
+| `REMOTEMAC_LAN` | `1` — force LAN (Bonjour), ignore any relay config |
+| `REMOTEMAC_RELAY` | `host:port` — relay address (unset ⇒ LAN) |
+| `REMOTEMAC_SECRET` | fixed pairing secret, overriding the in-app (Keychain) one; **never sent to the relay**. Compared case-insensitively, ignoring spaces and `-` |
+| `REMOTEMAC_ROOM` | fixed room code (testing; default is dynamic) |
+| `REMOTEMAC_ADAPTIVE` | `1` — enable adaptive bitrate |
+| `REMOTEMAC_WAN_BITRATE` / `..._MAXDIM` / `..._KEYFRAME` / `..._BITRATE_MAX` | encoder tuning for WAN |
+| `REMOTEMAC_AUDIO_PCM` | `1` — disable AAC, send uncompressed audio |
+| `REMOTEMAC_SCROLL_SCALE` | scroll speed multiplier on the Host (default `1` = same feel as the Controller's trackpad) |
+| `REMOTEMAC_FILL_HEIGHT` | `1` (Controller) — fill the window height and pan at the left/right edges instead of fitting the whole screen in the window |
+| `REMOTEMAC_SMOOTH` | `1` (Controller) — use the 25–160 ms jitter buffer instead of display-on-decode (smoother video, more latency) |
 
-Precedence: env vars > `~/.zhikong/relay.conf` > LAN default.
+Precedence: env vars > `~/.remotemac/relay.conf` > LAN default.
 
 ## Security model
 
@@ -198,7 +229,7 @@ Protocol v2 (see `Sources/Shared/SecureChannel.swift`):
 
 - **Pairing secret.** The Host generates `XXXXX-XXXXX-XXXXX-XXXXX` (20 chars from a 31-letter
   alphabet, ~99 bits) and keeps it in the Keychain; the Controller stores it after the first
-  successful connection. `ZHIKONG_SECRET` / `relay.conf` field 2 override it. Encryption can no
+  successful connection. `REMOTEMAC_SECRET` / `relay.conf` field 2 override it. Encryption can no
   longer be turned off, and the old "key derived from the room code" fallback is gone.
 - **Authenticated handshake per connection.** Client → `HELLO(nonceC)`, Host →
   `CHALLENGE(nonceH, HMAC("H"…))`, Client → `CONFIRM(HMAC("C"…))`. The Client checks the Host's
@@ -230,27 +261,32 @@ Protocol v2 (see `Sources/Shared/SecureChannel.swift`):
 ## Project layout
 
 ```
-Sources/App      entry point + role picker
+Sources/App      entry point, role picker, String Catalogs (Localizable / InfoPlist .xcstrings)
 Sources/Host     capture, HEVC encode, audio, input injection, server
 Sources/Client   connection, decode/display, input & gesture capture
 Sources/Shared   wire protocol, crypto, codecs, RelayConfig/RoomCode
 Tests            unit tests
-server           zkrelay.py (asyncio relay) + systemd unit + relay.conf.example
+server           remotemac-relay.py (asyncio relay) + systemd unit + relay.conf.example
+scripts          release.sh (build/sign/notarize), developer-id.sh (certificate), app icon
 project.yml      XcodeGen project definition
 ```
+
+**Localization:** English is the development language. Every UI string is
+`String(localized: "…")` with a Simplified Chinese translation in `Sources/App/Localizable.xcstrings`.
+`LocalizationTests` fails if a string is missing its translation or a catalog entry goes unused.
 
 ## Tests
 
 ```sh
-xcodebuild test -project ZhiKong.xcodeproj -scheme ZhiKong -destination 'platform=macOS'
+xcodebuild test -project RemoteMac.xcodeproj -scheme RemoteMac -destination 'platform=macOS'
 ```
 
 Socket-level integration tests (real `HostServer` ↔ `ClientConnection` over Bonjour and over a
 local relay) are skipped by default. To run them:
 
 ```sh
-TEST_RUNNER_ZHIKONG_NET_TESTS=1 TEST_RUNNER_ZHIKONG_RELAY_SCRIPT=$PWD/server/zkrelay.py \
-  xcodebuild test -project ZhiKong.xcodeproj -scheme ZhiKong -destination 'platform=macOS'
+TEST_RUNNER_REMOTEMAC_NET_TESTS=1 TEST_RUNNER_REMOTEMAC_RELAY_SCRIPT=$PWD/server/remotemac-relay.py \
+  xcodebuild test -project RemoteMac.xcodeproj -scheme RemoteMac -destination 'platform=macOS'
 ```
 
 ## License
@@ -261,7 +297,7 @@ TEST_RUNNER_ZHIKONG_NET_TESTS=1 TEST_RUNNER_ZHIKONG_RELAY_SCRIPT=$PWD/server/zkr
 
 ## 中文简介
 
-**直控** 是一个原生 macOS 远程桌面 app:用一台 Mac 远程控制另一台,局域网与外网都可用,端到端加密。
+**RemoteMac**(原名「直控」)是一个原生 macOS 远程桌面 app,界面支持简体中文与英文(跟随系统语言):用一台 Mac 远程控制另一台,局域网与外网都可用,端到端加密。
 全程自研(ScreenCaptureKit 采集 + VideoToolbox HEVC 硬编 + Network.framework 传输),不依赖任何第三方 SDK。
 
 单 app、启动选角色:**控制端**操控、**被控端**共享屏幕并接受输入。局域网零配置(Bonjour 自动发现);

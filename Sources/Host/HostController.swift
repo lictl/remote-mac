@@ -13,13 +13,13 @@ final class HostController: NSObject {
     private let encoder = HEVCEncoder()
     private let server = HostServer()
     private let injector = EventInjector()
-    /// 音频打包:默认 AAC 压缩(省外网带宽);`ZHIKONG_AUDIO_PCM=1` 退回未压缩 Float32(兜底)。
-    private let audioPacker = AudioPacker(useAAC: ProcessInfo.processInfo.environment["ZHIKONG_AUDIO_PCM"] != "1")
+    /// 音频打包:默认 AAC 压缩(省外网带宽);`REMOTEMAC_AUDIO_PCM=1` 退回未压缩 Float32(兜底)。
+    private let audioPacker = AudioPacker(useAAC: ProcessInfo.processInfo.environment["REMOTEMAC_AUDIO_PCM"] != "1")
     /// 防空闲休眠:Host 作为远控被控端必须常醒(详见 SleepInhibitor)。整个运行期持有。
     private let sleepInhibitor = SleepInhibitor()
     /// 剪贴板双向同步(纯文本)。
     private let clipboardSync = ClipboardSync()
-    /// 自适应码率(opt-in:ZHIKONG_ADAPTIVE=1)。nil=固定码率。
+    /// 自适应码率(opt-in:REMOTEMAC_ADAPTIVE=1)。nil=固定码率。
     private var adaptive: AdaptiveBitrateController?
     private let frameCountLock = NSLock()
     private var sentFrameCount = 0
@@ -48,13 +48,13 @@ final class HostController: NSObject {
 
     /// 当前远控码(动态生成、**持久化**:不每次启动都换,重启沿用上次;只在点「刷新」时换)。
     private var currentRoom = ""
-    /// 持久化远控码的 UserDefaults 键(域=bundle id com.zhikong.app)。
-    private static let savedRoomKey = "zhikong.hostRoom"
+    /// 持久化远控码的 UserDefaults 键(域=bundle id icu.lucas.RemoteMac)。
+    private static let savedRoomKey = "remotemac.hostRoom"
     /// 外网中转配置(若有)。决定服务走中转还是局域网,以及展示的远控码。
     private var relayConfig: RelayConfig?
     /// 配对口令(协议 v2 必需,局域网/外网通用)。配置优先;否则钥匙串里首次运行自动生成的那个。
     private var pairingSecret = ""
-    /// 口令来自配置(ZHIKONG_SECRET / relay.conf)→ 不在窗口里展示、也不允许重新生成。
+    /// 口令来自配置(REMOTEMAC_SECRET / relay.conf)→ 不在窗口里展示、也不允许重新生成。
     private var secretFromConfig = false
     private var pairingKeys: PairingKeys { PairingKeys(secret: pairingSecret) }
     /// 是否允许被远程控制(开关)。关 → 停止服务,中转上无 Host 在场,连不上。
@@ -122,7 +122,7 @@ final class HostController: NSObject {
                 self.captureStopWork = nil
                 self.captureWanted = false
                 self.stopCaptureIfRunning()
-                NSLog("[直控] 无控制端,已停止屏幕录制")
+                NSLog("[RemoteMac] 无控制端,已停止屏幕录制")
             }
             captureStopWork = work
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.captureIdleGrace, execute: work)
@@ -142,7 +142,7 @@ final class HostController: NSObject {
             guard let self else { return }
             if let error {
                 self.captureState = .idle
-                NSLog("[直控] 启动捕获失败,稍后重试: \(error)")
+                NSLog("[RemoteMac] 启动捕获失败,稍后重试: \(error)")
                 self.scheduleCaptureRestart()
                 return
             }
@@ -151,7 +151,7 @@ final class HostController: NSObject {
             guard self.captureWanted else { self.stopCaptureIfRunning(); return }
             self.captureBackoff = 1
             self.setForceKeyframeNext()   // 第一帧就是关键帧,控制端立即出画面
-            NSLog("[直控] 屏幕录制已启动")
+            NSLog("[RemoteMac] 屏幕录制已启动")
         }
     }
 
@@ -180,29 +180,29 @@ final class HostController: NSObject {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: w, height: h),
                           styleMask: [.titled, .closable, .miniaturizable],
                           backing: .buffered, defer: false)
-        window.title = "直控 — 被控端"
+        window.title = String(localized: "RemoteMac — Host")
         // 🔴 必须置 false:被控端关窗后常驻(Dock 可唤回)。默认 true 会在关窗时释放 window,
         // 之后 showWindow() 访问已释放的 window → objc_retain 野指针崩溃。
         window.isReleasedWhenClosed = false
         guard let content = window.contentView else { return }
 
         // ‹ 切换角色(左上角,左缘与下方内容精确对齐)
-        let back = makeLinkLabel("‹ 切换角色", target: self, action: #selector(switchRoleTapped))
+        let back = makeLinkLabel(String(localized: "‹ Switch role"), target: self, action: #selector(switchRoleTapped))
         back.frame = NSRect(x: leftX, y: h - 32, width: 110, height: 18)
         content.addSubview(back)
 
         // 权限设置…(右上角)
-        let perms = makeLinkLabel("权限设置…", target: self, action: #selector(showPermissionGuide))
+        let perms = makeLinkLabel(String(localized: "Permissions…"), target: self, action: #selector(showPermissionGuide))
         perms.alignment = .right
         perms.frame = NSRect(x: w - leftX - 110, y: h - 32, width: 110, height: 18)
         content.addSubview(perms)
 
         // "远控码" / "局域网模式" 标题(左)
-        captionLabel = NSTextField(labelWithString: "远控码")
+        captionLabel = NSTextField(labelWithString: String(localized: "Room code"))
         captionLabel.font = .systemFont(ofSize: 12, weight: .medium)
         captionLabel.textColor = .secondaryLabelColor
         captionLabel.alignment = .left
-        captionLabel.frame = NSRect(x: leftX, y: h - 64, width: 200, height: 15)
+        captionLabel.frame = NSRect(x: leftX, y: h - 64, width: w - leftX * 2, height: 15)
         content.addSubview(captionLabel)
 
         // 远控码大字(左,点击复制)
@@ -214,7 +214,7 @@ final class HostController: NSObject {
         content.addSubview(codeLabel)
 
         // 刷新远控码(放在远控码右侧,占用横向空间,不挤成一列)
-        refreshButton = NSButton(title: "↻ 刷新", target: self, action: #selector(refreshCode))
+        refreshButton = NSButton(title: String(localized: "↻ Refresh"), target: self, action: #selector(refreshCode))
         refreshButton.bezelStyle = .rounded
         refreshButton.controlSize = .small
         refreshButton.sizeToFit()
@@ -223,7 +223,7 @@ final class HostController: NSObject {
         content.addSubview(refreshButton)
 
         // 复制提示 / 反馈(左,在远控码下方)
-        copyHint = NSTextField(labelWithString: "点击远控码可复制")
+        copyHint = NSTextField(labelWithString: String(localized: "Click the room code to copy it"))
         copyHint.font = .systemFont(ofSize: 11)
         copyHint.textColor = .tertiaryLabelColor
         copyHint.alignment = .left
@@ -231,10 +231,11 @@ final class HostController: NSObject {
         content.addSubview(copyHint)
 
         // 配对口令(控制端首次连接时粘贴一次;点击复制)+ 重新生成
-        secretCaption = NSTextField(labelWithString: "配对口令(控制端首次连接时填入)")
+        secretCaption = NSTextField(labelWithString: String(localized: "Pairing secret (enter it on the Controller the first time)"))
         secretCaption.font = .systemFont(ofSize: 12, weight: .medium)
         secretCaption.textColor = .secondaryLabelColor
         secretCaption.alignment = .left
+        secretCaption.lineBreakMode = .byTruncatingTail
         secretCaption.frame = NSRect(x: leftX, y: h - 162, width: w - leftX * 2, height: 15)
         content.addSubview(secretCaption)
 
@@ -245,7 +246,7 @@ final class HostController: NSObject {
         secretLabel.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(copySecret)))
         content.addSubview(secretLabel)
 
-        regenerateButton = NSButton(title: "重新生成", target: self, action: #selector(regenerateSecret))
+        regenerateButton = NSButton(title: String(localized: "Regenerate"), target: self, action: #selector(regenerateSecret))
         regenerateButton.bezelStyle = .rounded
         regenerateButton.controlSize = .small
         regenerateButton.sizeToFit()
@@ -255,24 +256,27 @@ final class HostController: NSObject {
         updateSecretDisplay()
 
         // 允许远程控制开关(左)
-        enableButton = NSButton(checkboxWithTitle: "允许远程控制", target: self, action: #selector(toggleServing(_:)))
+        enableButton = NSButton(checkboxWithTitle: String(localized: "Allow remote control"), target: self, action: #selector(toggleServing(_:)))
         enableButton.state = .on
         enableButton.sizeToFit()
         enableButton.frame = NSRect(x: leftX, y: 56, width: enableButton.frame.width, height: 20)
         content.addSubview(enableButton)
 
         // 连接状态(左,带圆点)
-        statusLabel = NSTextField(labelWithString: "○ 等待连接")
+        // 两行:英文的提示句(中转拒绝 / 口令不符等)单行放不下。
+        statusLabel = NSTextField(wrappingLabelWithString: String(localized: "○ Waiting for a connection"))
         statusLabel.font = .systemFont(ofSize: 12)
         statusLabel.textColor = .secondaryLabelColor
         statusLabel.alignment = .left
-        statusLabel.frame = NSRect(x: leftX, y: 24, width: w - leftX * 2, height: 18)
+        statusLabel.isSelectable = false
+        statusLabel.maximumNumberOfLines = 2
+        statusLabel.frame = NSRect(x: leftX, y: 12, width: w - leftX * 2, height: 32)
         content.addSubview(statusLabel)
 
         window.center()
         // 辅助功能/屏幕录制的申请统一由权限引导负责(不再启动即弹系统对话框)。
         // 远控常驻:阻止系统/显示器空闲休眠(否则人在外面时 Studio 睡了连不上、捕获停帧)。
-        sleepInhibitor.begin(reason: "直控:远程被控服务运行中")
+        sleepInhibitor.begin(reason: "RemoteMac: Host service running")
 
         // "控制端已连接" = 已通过配对口令认证的会话(局域网/外网同一语义;只连上 TCP/中转不算)。
         server.onSessionStarted = { [weak self] in
@@ -285,10 +289,10 @@ final class HostController: NSObject {
             DispatchQueue.main.async { self?.clientConnected = false; self?.refreshStatus() }
         }
         server.onRelayRejected = { [weak self] in
-            DispatchQueue.main.async { self?.showStatusNotice("⚠️ 中转拒绝:该远控码被占用,请点「刷新」换一个") }
+            DispatchQueue.main.async { self?.showStatusNotice(String(localized: "⚠️ Relay refused: this room code is taken. Click “Refresh” to get a new one.")) }
         }
         server.onAuthFailed = { [weak self] in
-            DispatchQueue.main.async { self?.showStatusNotice("⚠️ 有设备尝试连接但配对口令不符,已拒绝") }
+            DispatchQueue.main.async { self?.showStatusNotice(String(localized: "⚠️ A device tried to connect with the wrong pairing secret and was refused")) }
         }
         // 反向通道:已认证会话的输入事件 → 注入(在服务队列上;CGEventPost 线程安全)。
         server.onInputEvent = { [weak self] event in self?.injector.inject(event) }
@@ -308,33 +312,33 @@ final class HostController: NSObject {
         // Client 解不出画面时请求关键帧(ZKKR)→ 下一帧强制 IDR(标记线程安全,无需切主线程)。
         server.onKeyframeRequest = { [weak self] in self?.setForceKeyframeNext() }
 
-        // 外网模式(设了 ZHIKONG_RELAY+ZHIKONG_ROOM)→ 出站连中转;否则走局域网 Bonjour。
+        // 外网模式(设了 REMOTEMAC_RELAY+REMOTEMAC_ROOM)→ 出站连中转;否则走局域网 Bonjour。
         if let relay = RelayConfig.load() {
             relayConfig = relay
-            NSLog("[直控] Host 外网模式 → 中转 %@:%d(端到端加密)", relay.host, Int(relay.port))
+            NSLog("[RemoteMac] Host 外网模式 → 中转 %@:%d(端到端加密)", relay.host, Int(relay.port))
             // 外网画质(可用 env 调,免重编;改完重启 Host 生效)——默认**原画分辨率 + 7Mbps**(清晰与跟手的折中)。
-            //   ZHIKONG_WAN_MAXDIM   分辨率长边上限,0/不设 = 原画;弱网想省流可设 1920/1440
-            //   ZHIKONG_WAN_BITRATE  码率 bps(默认 7_000_000);还卡就调低(5000000/4000000),想更清且链路扛得住就调高
-            //   ZHIKONG_WAN_KEYFRAME 关键帧间隔帧(默认 60)
+            //   REMOTEMAC_WAN_MAXDIM   分辨率长边上限,0/不设 = 原画;弱网想省流可设 1920/1440
+            //   REMOTEMAC_WAN_BITRATE  码率 bps(默认 7_000_000);还卡就调低(5000000/4000000),想更清且链路扛得住就调高
+            //   REMOTEMAC_WAN_KEYFRAME 关键帧间隔帧(默认 60)
             // ⚠️ 取舍:码率是延迟的主因——越高越清晰但越吃带宽,塞满链路会 bufferbloat 拖慢一切(含输入)。
             //    分辨率几乎不影响延迟,只影响"同码率下的清晰度"。编码器有 DataRateLimits(1.5x)硬上限 + 中转慢链路丢帧兜底。
             let env = ProcessInfo.processInfo.environment
-            let wanBitrate = env["ZHIKONG_WAN_BITRATE"].flatMap { Int($0) } ?? 7_000_000
-            let wanMaxDim = env["ZHIKONG_WAN_MAXDIM"].flatMap { Int($0) } ?? 0
-            let wanKey = env["ZHIKONG_WAN_KEYFRAME"].flatMap { Int($0) } ?? 60
+            let wanBitrate = env["REMOTEMAC_WAN_BITRATE"].flatMap { Int($0) } ?? 7_000_000
+            let wanMaxDim = env["REMOTEMAC_WAN_MAXDIM"].flatMap { Int($0) } ?? 0
+            let wanKey = env["REMOTEMAC_WAN_KEYFRAME"].flatMap { Int($0) } ?? 60
             encoder.bitRate = wanBitrate
             encoder.maxKeyFrameInterval = wanKey
             capture.maxDimension = wanMaxDim > 0 ? wanMaxDim : nil   // 0 = 原画分辨率(不降采样)
-            NSLog("[直控] 外网画质:%@ + %dMbps", wanMaxDim > 0 ? "长边\(wanMaxDim)" : "原画分辨率", wanBitrate / 1_000_000)
+            NSLog("[RemoteMac] 外网画质:%@ + %dMbps", wanMaxDim > 0 ? "长边\(wanMaxDim)" : "原画分辨率", wanBitrate / 1_000_000)
             // 自适应码率(opt-in)。默认 ceiling=起始码率(保护式,只在拥塞时降、不向上探测=无振荡);
-            // 设 ZHIKONG_WAN_BITRATE_MAX 才允许网好时向上升到该上限。
-            if env["ZHIKONG_ADAPTIVE"] == "1" {
-                let floor = env["ZHIKONG_WAN_BITRATE_MIN"].flatMap { Int($0) } ?? 2_000_000
-                let ceiling = env["ZHIKONG_WAN_BITRATE_MAX"].flatMap { Int($0) } ?? wanBitrate
+            // 设 REMOTEMAC_WAN_BITRATE_MAX 才允许网好时向上升到该上限。
+            if env["REMOTEMAC_ADAPTIVE"] == "1" {
+                let floor = env["REMOTEMAC_WAN_BITRATE_MIN"].flatMap { Int($0) } ?? 2_000_000
+                let ceiling = env["REMOTEMAC_WAN_BITRATE_MAX"].flatMap { Int($0) } ?? wanBitrate
                 adaptive = AdaptiveBitrateController(start: wanBitrate, floor: floor, ceiling: ceiling)
-                NSLog("[直控] 自适应码率开启:起始%dM 下限%dM 上限%dM", wanBitrate/1_000_000, floor/1_000_000, ceiling/1_000_000)
+                NSLog("[RemoteMac] 自适应码率开启:起始%dM 下限%dM 上限%dM", wanBitrate/1_000_000, floor/1_000_000, ceiling/1_000_000)
             }
-            // 远控码:ZHIKONG_ROOM 设了则用固定码(测试/常驻);否则**持久化**——
+            // 远控码:REMOTEMAC_ROOM 设了则用固定码(测试/常驻);否则**持久化**——
             // 沿用上次保存的码(重启不变),首次运行才随机生成并存下。点「刷新」才换。
             if !relay.room.isEmpty {
                 currentRoom = relay.room
@@ -343,10 +347,10 @@ final class HostController: NSObject {
                 UserDefaults.standard.set(currentRoom, forKey: Self.savedRoomKey)
             }
             relayConfig = relay.with(room: currentRoom)
-            captionLabel.stringValue = "远控码"
+            captionLabel.stringValue = String(localized: "Room code")
             codeLabel.stringValue = currentRoom
         } else {
-            captionLabel.stringValue = "局域网 · 已加密 · 控制端列表中的名字"
+            captionLabel.stringValue = String(localized: "Local network · encrypted")
             codeLabel.font = .systemFont(ofSize: 17, weight: .medium)
             codeLabel.stringValue = HostIdentity.displayName   // 控制端列表里显示的就是这个名字
             refreshButton.isHidden = true   // 局域网无远控码,藏刷新
@@ -379,7 +383,7 @@ final class HostController: NSObject {
         startLatencyLog()
         // 捕获中途死掉(显示器深睡/登出/SCK 故障)→ 拆干净后按退避自动恢复,不能让被控端永久黑屏。
         capture.onError = { [weak self] error in
-            NSLog("[直控] 捕获中断,将自动恢复: \(error)")
+            NSLog("[RemoteMac] 捕获中断,将自动恢复: \(error)")
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.captureState == .running else { return }
                 self.capture.stop()
@@ -435,7 +439,7 @@ final class HostController: NSObject {
             guard let self, self.isPeerActive else { return }
             let s = self.server.videoPacer.stats()
             let ms = { (v: Double?) in v.map { String(format: "%.0f", $0 * 1000) } ?? "—" }
-            NSLog("[直控][时延] 视频往返 最小 %@ms / 最近 %@ms,在途 %d 帧,5s 内跳过编码 %d 帧",
+            NSLog("[RemoteMac][latency] 视频往返 最小 %@ms / 最近 %@ms,在途 %d 帧,5s 内跳过编码 %d 帧",
                   ms(s.minRTT), ms(s.lastRTT), s.inFlight, s.skipped - self.lastSkipped)
             self.lastSkipped = s.skipped
         }
@@ -497,10 +501,10 @@ final class HostController: NSObject {
     private func confirmQuit() {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = "退出直控?"
-        alert.informativeText = "退出后这台 Mac 将无法被远程控制,直到下次启动直控。"
-        alert.addButton(withTitle: "退出")
-        alert.addButton(withTitle: "取消")
+        alert.messageText = String(localized: "Quit RemoteMac?")
+        alert.informativeText = String(localized: "This Mac can’t be controlled remotely until RemoteMac is opened again.")
+        alert.addButton(withTitle: String(localized: "Quit"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
         if alert.runModal() == .alertFirstButtonReturn { NSApp.terminate(nil) }
     }
 
@@ -530,10 +534,10 @@ final class HostController: NSObject {
     @objc private func switchRoleTapped() {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = "不再把这台 Mac 作为被控端?"
-        alert.informativeText = "被控服务会停止,菜单栏图标消失,并取消登录时启动。之后可在角色选择里重新选择。"
-        alert.addButton(withTitle: "切换角色")
-        alert.addButton(withTitle: "取消")
+        alert.messageText = String(localized: "Stop using this Mac as a Host?")
+        alert.informativeText = String(localized: "The Host service stops, the menu bar icon goes away and launch at login is turned off. You can choose a role again afterwards.")
+        alert.addButton(withTitle: String(localized: "Switch role"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         window.orderOut(nil)
         onSwitchRole?()
@@ -545,11 +549,11 @@ final class HostController: NSObject {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(currentRoom, forType: .string)
-        copyHint.stringValue = "✓ 已复制到剪贴板"
+        copyHint.stringValue = String(localized: "✓ Copied to the clipboard")
         copyHint.textColor = .systemGreen
         copyHintReset?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            self?.copyHint.stringValue = "点击远控码可复制"
+            self?.copyHint.stringValue = String(localized: "Click the room code to copy it")
             self?.copyHint.textColor = .tertiaryLabelColor
         }
         copyHintReset = work
@@ -575,7 +579,7 @@ final class HostController: NSObject {
                 let fresh = PairingSecret.generate()
                 guard PairingStore.save(fresh, .host) else { pairingSecret = ""; return false }
                 pairingSecret = fresh
-                NSLog("[直控] 已生成新的配对口令(存入钥匙串)")
+                NSLog("[RemoteMac] 已生成新的配对口令(存入钥匙串)")
             }
             return true
         } catch {
@@ -588,19 +592,19 @@ final class HostController: NSObject {
 
     private func updateSecretDisplay() {
         if secretFromConfig {
-            secretLabel.stringValue = "已从配置读取"
+            secretLabel.stringValue = String(localized: "Read from configuration")
             secretLabel.font = .systemFont(ofSize: 13)
             secretLabel.textColor = .secondaryLabelColor
-            secretCaption.stringValue = "配对口令(ZHIKONG_SECRET / relay.conf)"
+            secretCaption.stringValue = String(localized: "Pairing secret (REMOTEMAC_SECRET / relay.conf)")
             regenerateButton.isHidden = true
         } else if !hasPairingSecret {
-            secretLabel.stringValue = "钥匙串不可用"
+            secretLabel.stringValue = String(localized: "Keychain unavailable")
             secretLabel.textColor = .systemRed
-            secretCaption.stringValue = "无法读取配对口令:解锁钥匙串后切换一次『允许远程控制』"
+            secretCaption.stringValue = String(localized: "Keychain locked: unlock it, then toggle “Allow remote control”")
         } else {
             secretLabel.stringValue = pairingSecret
             secretLabel.textColor = .labelColor
-            secretCaption.stringValue = "配对口令(控制端首次连接时填入)"
+            secretCaption.stringValue = String(localized: "Pairing secret (enter it on the Controller the first time)")
         }
     }
 
@@ -610,7 +614,7 @@ final class HostController: NSObject {
         pb.clearContents()
         pb.setString(pairingSecret, forType: .string)
         let normal = secretCaption.stringValue
-        secretCaption.stringValue = "✓ 配对口令已复制"
+        secretCaption.stringValue = String(localized: "✓ Pairing secret copied")
         secretCaption.textColor = .systemGreen
         secretCaptionReset?.cancel()
         let work = DispatchWorkItem { [weak self] in
@@ -626,14 +630,14 @@ final class HostController: NSObject {
         guard !secretFromConfig else { return }
         NSApp.activate(ignoringOtherApps: true)   // 从菜单栏触发时 app 可能不在前台,弹窗会被压在后面
         let alert = NSAlert()
-        alert.messageText = "重新生成配对口令?"
-        alert.informativeText = "旧口令立即失效:当前连接会断开,所有控制端都需要填入新口令才能再连。"
-        alert.addButton(withTitle: "重新生成")
-        alert.addButton(withTitle: "取消")
+        alert.messageText = String(localized: "Regenerate the pairing secret?")
+        alert.informativeText = String(localized: "The old secret stops working immediately: the current connection drops and every Controller must enter the new secret to connect again.")
+        alert.addButton(withTitle: String(localized: "Regenerate"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         let fresh = PairingSecret.generate()
         guard PairingStore.save(fresh, .host) else {
-            showStatusNotice("⚠️ 钥匙串写入失败,配对口令未更改")
+            showStatusNotice(String(localized: "⚠️ Couldn’t write to the Keychain; the pairing secret was not changed"))
             return
         }
         pairingSecret = fresh
@@ -677,7 +681,7 @@ final class HostController: NSObject {
         }
         if serving && !hasPairingSecret {
             refreshStatus()
-            statusLabel.stringValue = "⊘ 无配对口令,未启动服务"
+            statusLabel.stringValue = String(localized: "⊘ No pairing secret, service not started")
             statusLabel.textColor = .systemRed
             return
         }
@@ -727,16 +731,16 @@ final class HostController: NSObject {
         updateCaptureDemand(active: serving && clientConnected)
         statusBar?.refreshIcon()
         if serving && !HostPermission.requiredGranted {
-            statusLabel.stringValue = "⚠️ 权限未完成 — 点右上角「权限设置…」"
+            statusLabel.stringValue = String(localized: "⚠️ Permissions incomplete — click “Permissions…” at the top right")
             statusLabel.textColor = .systemOrange
         } else if !serving {
-            statusLabel.stringValue = "⊘ 已关闭"
+            statusLabel.stringValue = String(localized: "⊘ Off")
             statusLabel.textColor = .secondaryLabelColor
         } else if clientConnected {
-            statusLabel.stringValue = "● 控制端已连接"
+            statusLabel.stringValue = String(localized: "● Controller connected")
             statusLabel.textColor = .systemGreen
         } else {
-            statusLabel.stringValue = "○ 等待连接"
+            statusLabel.stringValue = String(localized: "○ Waiting for a connection")
             statusLabel.textColor = .secondaryLabelColor
         }
     }

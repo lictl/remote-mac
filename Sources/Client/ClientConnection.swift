@@ -24,7 +24,7 @@ final class ClientConnection {
     var onDisconnect: (() -> Void)?
 
     // 以下状态只在内部串行队列读写(session 除外,见下)。
-    private let queue = DispatchQueue(label: "com.zhikong.client.conn")
+    private let queue = DispatchQueue(label: "icu.lucas.RemoteMac.client.conn")
     private var framer = StreamFramer()
     private var relayConfig: RelayConfig?
     private var keys: PairingKeys?
@@ -81,7 +81,7 @@ final class ClientConnection {
             let old = self.connection
             self.resetLinkState()
             old?.cancel()
-            self.onStateChange?("正在连接…")
+            self.onStateChange?(String(localized: "Connecting…"))
             self.connectLAN(to: endpoint)
         }
     }
@@ -97,7 +97,7 @@ final class ClientConnection {
             let old = self.connection
             self.resetLinkState()
             old?.cancel()
-            self.onStateChange?("正在连接中转(房间 \(config.room))…")
+            self.onStateChange?(String(localized: "Connecting to the relay (room \(config.room))…"))
             self.connectToRelay()
         }
     }
@@ -136,11 +136,11 @@ final class ClientConnection {
             switch state {
             case .ready:
                 conn.send(content: config.handshake(role: "CLIENT", keys: keys), completion: .contentProcessed { _ in })
-                self.onStateChange?("已连中转(房间 \(config.room))")
+                self.onStateChange?(String(localized: "Connected to the relay (room \(config.room))"))
                 self.onReady?()
                 self.receive(on: conn)
             case .failed, .cancelled:
-                self.onStateChange?("中转断开,重连中…")
+                self.onStateChange?(String(localized: "Relay disconnected, reconnecting…"))
                 self.onDisconnect?()
                 self.resetLinkState()
                 self.queue.asyncAfter(deadline: .now() + 2) { [weak self] in
@@ -164,12 +164,12 @@ final class ClientConnection {
             guard let self, conn === self.connection else { return }
             switch state {
             case .ready:
-                self.onStateChange?("已连接,正在验证配对口令…")
+                self.onStateChange?(String(localized: "Connected, verifying the pairing secret…"))
                 self.onReady?()
                 self.receive(on: conn)
                 self.beginHandshake()
             case .failed, .cancelled:
-                self.onStateChange?("连接断开")
+                self.onStateChange?(String(localized: "Disconnected"))
                 self.onDisconnect?()
                 self.resetLinkState()
             default:
@@ -210,7 +210,7 @@ final class ClientConnection {
                 }
             }
             if self.framer.poisoned {
-                NSLog("[直控-Client] 接收流帧长异常,断开连接")
+                NSLog("[RemoteMac-Client] 接收流帧长异常,断开连接")
                 conn.cancel()
                 return
             }
@@ -235,7 +235,7 @@ final class ClientConnection {
                 return
             }
             if RelayControl.decodeReject(frame) != nil {
-                fail("配对口令与被控端不一致(或该远控码已被其它设备占用)。")
+                fail(String(localized: "The pairing secret doesn’t match the Host (or this room code is taken by another device)."))
                 return
             }
         }
@@ -247,10 +247,10 @@ final class ClientConnection {
                 handshake = nil
                 conn.send(content: StreamFramer.frame(confirm), completion: .contentProcessed { _ in })
                 session = newSession
-                onStateChange?("已连接")
+                onStateChange?(String(localized: "Connected"))
                 onSessionReady?()
             case .wrongSecret:
-                fail("配对口令不正确。请核对被控端窗口上显示的配对口令。")
+                fail(String(localized: "Wrong pairing secret. Check the pairing secret shown in the Host window."))
             case .stale, .malformed:
                 break
             }

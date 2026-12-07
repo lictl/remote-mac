@@ -21,9 +21,9 @@ final class EventInjector {
     private var held = HeldInputTracker()
     /// 像素滚动的小数余量(触控板增量常是 0.5px 这类小数;整数部分注入,余量累积到下次)。
     private var scrollRemainder = (x: 0.0, y: 0.0)
-    /// 滚动灵敏度倍数(`ZHIKONG_SCROLL_SCALE`,默认 1 = 与控制端本机手感一致)。
+    /// 滚动灵敏度倍数(`REMOTEMAC_SCROLL_SCALE`,默认 1 = 与控制端本机手感一致)。
     private static let scrollScale: Double = {
-        let v = ProcessInfo.processInfo.environment["ZHIKONG_SCROLL_SCALE"].flatMap(Double.init) ?? 1
+        let v = ProcessInfo.processInfo.environment["REMOTEMAC_SCROLL_SCALE"].flatMap(Double.init) ?? 1
         return v.isFinite && v > 0 ? min(v, 10) : 1
     }()
 
@@ -104,7 +104,7 @@ final class EventInjector {
     /// 链路断了,控制端的 keyUp 永远到不了——不补发的话 ⌘/⇧ 会一直按在被控机上。
     func releaseAll() {
         let releases = held.releaseAll()
-        if !releases.isEmpty { NSLog("[直控] 会话结束,释放 %d 个按住的键/鼠标键", releases.count) }
+        if !releases.isEmpty { NSLog("[RemoteMac] 会话结束,释放 %d 个按住的键/鼠标键", releases.count) }
         releases.forEach(inject)
     }
 

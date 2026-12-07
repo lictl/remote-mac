@@ -1,6 +1,6 @@
 import XCTest
 import CoreGraphics
-@testable import ZhiKong
+@testable import RemoteMac
 
 final class ContentLayoutTests: XCTestCase {
     private let bounds = CGRect(x: 0, y: 0, width: 1000, height: 500)

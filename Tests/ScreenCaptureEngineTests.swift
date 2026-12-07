@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZhiKong
+@testable import RemoteMac
 
 final class ScreenCaptureEngineTests: XCTestCase {
     func test_outputSize_nilMax_keepsNative() {

@@ -1,7 +1,7 @@
 import AppKit
 import CoreGraphics
 
-/// 触控板手势**诊断探针 v2**(非生产代码,只在 `ZHIKONG_GESTURE_PROBE=1` 时启用)。
+/// 触控板手势**诊断探针 v2**(非生产代码,只在 `REMOTEMAC_GESTURE_PROBE=1` 时启用)。
 ///
 /// v1 已证实:dock-swipe(type=30)事件 session/HID 两层都能 tap 到,phase 走 1→2→8,
 /// 而 progress(124)/velocityX(129) 用 `getIntegerValueField` 读全是 0。
@@ -22,10 +22,10 @@ enum GestureProbe {
     private static let known: Set<UInt32> = [123, 132]
 
     static func start() {
-        emit("============= 直控 手势诊断探针 v2(定位方向字段)=============")
-        emit("只看 dockControl(type=30),字段按【双精度】读,只打非零的。")
-        emit("请缓慢、完整地做:① 三指左滑 →停1秒→ ② 三指右滑 →停1秒→ ③ 四指左滑 →停→ ④ 四指右滑")
-        emit("找:哪个 f<num> 的符号在「左」和「右」之间翻转 —— 那就是方向。")
+        emit("============= RemoteMac gesture probe v2 (find the direction field) =============")
+        emit("Only dockControl (type=30) events; fields read as doubles; only non-zero fields are printed.")
+        emit("Slowly and fully: (1) 3-finger swipe left, pause 1s, (2) 3-finger right, pause, (3) 4-finger left, pause, (4) 4-finger right")
+        emit("Look for the f<num> whose sign flips between left and right: that is the direction.")
         emit("=============================================================")
 
         let mask = CGEventMask(1) << typeDockControl   // 只要 type=30
@@ -36,14 +36,14 @@ enum GestureProbe {
         guard let p = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
             eventsOfInterest: mask, callback: cb, userInfo: nil) else {
-            emit("❌ tap 创建失败(辅助功能未授权?)")
+            emit("❌ Failed to create the event tap (Accessibility not granted?)")
             return
         }
         let src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, p, 0)
         CFRunLoopAddSource(CFRunLoopGetCurrent(), src, .commonModes)
         CGEvent.tapEnable(tap: p, enable: true)
         port = p; source = src
-        emit("✅ tap 已启用(session 级,只听 type=30)。开始滑动……")
+        emit("✅ Event tap enabled (session level, type=30 only). Start swiping…")
     }
 
     private static func handle(type: CGEventType, event: CGEvent) {
@@ -70,10 +70,10 @@ enum GestureProbe {
                 nonZero.append("f\(f)=\(fmt(d))")
             }
         }
-        let nz = nonZero.isEmpty ? "(无非零字段)" : nonZero.joined(separator: " ")
+        let nz = nonZero.isEmpty ? "(no non-zero fields)" : nonZero.joined(separator: " ")
         emit("phase=\(phase) axis=\(axis) | 124[i=\(i124) d=\(fmt(d124))] 129[i=\(i129) d=\(fmt(d129))] | \(nz)")
         logged += 1
-        if logged == maxLog { emit("（已达上限，停止打印；可 Ctrl+C 结束）") }
+        if logged == maxLog { emit("(limit reached, printing stopped; press Ctrl+C to quit)") }
     }
 
     private static func intField(_ e: CGEvent, _ n: UInt32) -> Int64 {

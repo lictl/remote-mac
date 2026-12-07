@@ -58,7 +58,7 @@ final class SystemKeyCapture {
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
             eventsOfInterest: CGEventMask(mask), callback: callback,
             userInfo: Unmanaged.passUnretained(self).toOpaque()) else {
-            NSLog("[直控] CGEventTap 创建失败(需辅助功能权限)")
+            NSLog("[RemoteMac] CGEventTap 创建失败(需辅助功能权限)")
             return
         }
         let src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
@@ -66,7 +66,7 @@ final class SystemKeyCapture {
         CGEvent.tapEnable(tap: tap, enable: true)
         self.tap = tap
         self.runLoopSource = src
-        NSLog("[直控] 系统键盘捕获已启动")
+        NSLog("[RemoteMac] 系统键盘捕获已启动")
     }
 
     /// tap 回调主体。先处理 tap 被禁(超时/被用户输入打断)→ 重新 enable;

@@ -8,7 +8,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var client: ClientController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // 角色来源:env(ZHIKONG_ROLE=host/client)> 记住的被控端角色 > 角色选择窗。
+        // 角色来源:env(REMOTEMAC_ROLE=host/client)> 记住的被控端角色 > 角色选择窗。
         // 记住的被控端 = 常驻服务:开机自启、系统「退出并重新打开」后都静默回到菜单栏服务状态。
         // 单元测试以本 app 为宿主:不启动任何角色(否则记住的被控端会在跑测试时真的开服务、挂菜单栏)。
         if AppDelegate.isRunningUnitTests { return }
@@ -26,7 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// 启动时应进入的角色(main.swift 也据此提前设好激活策略,避免被控端闪一下 Dock 图标)。
     static var launchRole: AppLifecycle.Role? {
         if isRunningUnitTests { return nil }
-        switch ProcessInfo.processInfo.environment["ZHIKONG_ROLE"] {
+        switch ProcessInfo.processInfo.environment["REMOTEMAC_ROLE"] {
         case "host":   return .host
         case "client": return .client
         default:       return AppLifecycle.savedRole
@@ -40,18 +40,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let w: CGFloat = 420, h: CGFloat = 230
             roleWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: w, height: h),
                                   styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-            roleWindow.title = "直控"
+            roleWindow.title = "RemoteMac"
             roleWindow.isReleasedWhenClosed = false
 
-            let title = NSTextField(labelWithString: "这台 Mac 当作")
+            let title = NSTextField(labelWithString: String(localized: "Use this Mac as"))
             title.font = .systemFont(ofSize: 16, weight: .semibold)
             title.alignment = .center
             title.frame = NSRect(x: 0, y: h - 52, width: w, height: 24)
             roleWindow.contentView?.addSubview(title)
 
-            let clientBtn = makeRoleButton("控制端", "远程控制别的 Mac", #selector(pickClient), y: h - 132)
+            let clientBtn = makeRoleButton(String(localized: "Controller"), String(localized: "Control another Mac remotely"), #selector(pickClient), y: h - 132)
             roleWindow.contentView?.addSubview(clientBtn)
-            let hostBtn = makeRoleButton("被控端", "把这台屏幕分享出去、被远程控制", #selector(pickHost), y: 28)
+            let hostBtn = makeRoleButton(String(localized: "Host"), String(localized: "Share this screen and let it be controlled"), #selector(pickHost), y: 28)
             roleWindow.contentView?.addSubview(hostBtn)
         }
         roleWindow.center()

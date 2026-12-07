@@ -1,6 +1,6 @@
 import XCTest
 import CoreGraphics
-@testable import ZhiKong
+@testable import RemoteMac
 
 private struct MockDisplay: DisplayIdentifiable {
     let displayID: CGDirectDisplayID

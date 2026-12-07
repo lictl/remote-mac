@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZhiKong
+@testable import RemoteMac
 
 final class HeldInputTrackerTests: XCTestCase {
     func test_releasesHeldKeysAndButtons_modifiersLast() {

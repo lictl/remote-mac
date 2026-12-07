@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZhiKong
+@testable import RemoteMac
 
 /// 协议 v2:认证握手 + 会话密钥 + 计数器 nonce。
 final class SecureChannelTests: XCTestCase {
@@ -186,7 +186,7 @@ final class SecureChannelTests: XCTestCase {
         XCTAssertNotEqual(a.relayToken(room: "ABC234"), PairingKeys(secret: "other").relayToken(room: "ABC234"))
         let token = a.relayToken(room: "ABC234")
         XCTAssertEqual(token.count, 32)
-        XCTAssertTrue(token.allSatisfy { "0123456789abcdef".contains($0) })   // zkrelay.py TOKEN_RE
+        XCTAssertTrue(token.allSatisfy { "0123456789abcdef".contains($0) })   // remotemac-relay.py TOKEN_RE
     }
 
     func test_relayHandshakeLine_format() {

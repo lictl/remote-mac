@@ -1,11 +1,11 @@
 import Network
 import XCTest
-@testable import ZhiKong
+@testable import RemoteMac
 
 /// 真实套接字上的端到端测试(HostServer ↔ ClientConnection)。依赖 Bonjour / 本机 Python 中转,
 /// 默认跳过以保持 CI 确定性。本地运行:
-///   TEST_RUNNER_ZHIKONG_NET_TESTS=1 xcodebuild test ...                       (局域网)
-///   TEST_RUNNER_ZHIKONG_RELAY_SCRIPT=/abs/path/server/zkrelay.py xcodebuild test ...  (外网中转)
+///   TEST_RUNNER_REMOTEMAC_NET_TESTS=1 xcodebuild test ...                       (局域网)
+///   TEST_RUNNER_REMOTEMAC_RELAY_SCRIPT=/abs/path/server/remotemac-relay.py xcodebuild test ...  (外网中转)
 final class NetworkIntegrationTests: XCTestCase {
     private let secret = PairingSecret.generate()
     private var host: HostServer!
@@ -20,7 +20,7 @@ final class NetworkIntegrationTests: XCTestCase {
     }
 
     private func requireLAN() throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["ZHIKONG_NET_TESTS"] == "1", "set ZHIKONG_NET_TESTS=1")
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["REMOTEMAC_NET_TESTS"] == "1", "set REMOTEMAC_NET_TESTS=1")
     }
 
     private func makePair() {
@@ -44,7 +44,7 @@ final class NetworkIntegrationTests: XCTestCase {
         return try XCTUnwrap(found)
     }
 
-    private func uniqueName() -> String { "ZhiKong-Test-\(UUID().uuidString.prefix(6))" }
+    private func uniqueName() -> String { "RemoteMac-Test-\(UUID().uuidString.prefix(6))" }
 
     // MARK: - 局域网
 
@@ -169,13 +169,13 @@ final class NetworkIntegrationTests: XCTestCase {
     // MARK: - 外网中转
 
     private func startRelay() throws -> UInt16 {
-        let script = try XCTUnwrap(ProcessInfo.processInfo.environment["ZHIKONG_RELAY_SCRIPT"],
-                                   "set ZHIKONG_RELAY_SCRIPT=/abs/path/server/zkrelay.py")
+        let script = try XCTUnwrap(ProcessInfo.processInfo.environment["REMOTEMAC_RELAY_SCRIPT"],
+                                   "set REMOTEMAC_RELAY_SCRIPT=/abs/path/server/remotemac-relay.py")
         let port = UInt16.random(in: 20000...40000)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         p.arguments = ["python3", "-I", script, String(port)]
-        if let log = ProcessInfo.processInfo.environment["ZHIKONG_RELAY_LOG"] {
+        if let log = ProcessInfo.processInfo.environment["REMOTEMAC_RELAY_LOG"] {
             FileManager.default.createFile(atPath: log, contents: nil)
             p.standardError = FileHandle(forWritingAtPath: log)
         } else {
@@ -208,7 +208,7 @@ final class NetworkIntegrationTests: XCTestCase {
     }
 
     func test_relay_sessionAndWrongSecretRejected() throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["ZHIKONG_RELAY_SCRIPT"] != nil, "set ZHIKONG_RELAY_SCRIPT")
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["REMOTEMAC_RELAY_SCRIPT"] != nil, "set REMOTEMAC_RELAY_SCRIPT")
         let port = try startRelay()
         let config = RelayConfig(host: "127.0.0.1", port: port, room: RoomCode.generate())
         makePair()
@@ -244,7 +244,7 @@ final class NetworkIntegrationTests: XCTestCase {
     /// 被控端到中转的链路重建(中转顶掉它的旧连接,不发 presence=false)→ 控制端必须重新握手,
     /// 而不是带着旧会话冻住。
     func test_relay_hostReconnect_clientRehandshakes() throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["ZHIKONG_RELAY_SCRIPT"] != nil, "set ZHIKONG_RELAY_SCRIPT")
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["REMOTEMAC_RELAY_SCRIPT"] != nil, "set REMOTEMAC_RELAY_SCRIPT")
         let port = try startRelay()
         let config = RelayConfig(host: "127.0.0.1", port: port, room: RoomCode.generate())
         let keys = PairingKeys(secret: secret)

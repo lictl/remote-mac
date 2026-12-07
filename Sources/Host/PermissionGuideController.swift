@@ -1,9 +1,9 @@
 import AppKit
 
-/// 被控端权限引导窗:逐项显示状态 + 「去授权」直达系统设置,底部「重新启动直控」。
+/// 被控端权限引导窗:逐项显示状态 + 「去授权」直达系统设置,底部「重新启动RemoteMac」。
 ///
 /// 屏幕录制授权后必须重启进程才生效。重启有两条路,都能回到这里继续:
-///   - 点本窗口的「重新启动直控」;
+///   - 点本窗口的「重新启动RemoteMac」;
 ///   - 系统设置里勾选后,macOS 自己弹的「退出并重新打开」。
 /// 角色已记住(`AppLifecycle.savedRole`),重启后直接以被控端启动;权限仍缺 → 引导窗再次出现,齐了 → 弹出被控端窗口。
 final class PermissionGuideController: NSObject, NSWindowDelegate {
@@ -43,18 +43,18 @@ final class PermissionGuideController: NSObject, NSWindowDelegate {
         let w: CGFloat = 480, h: CGFloat = 420, pad: CGFloat = 24
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: w, height: h),
                           styleMask: [.titled, .closable], backing: .buffered, defer: false)
-        window.title = "直控 — 被控端权限"
+        window.title = String(localized: "RemoteMac — Host Permissions")
         window.isReleasedWhenClosed = false
         window.delegate = self
         guard let content = window.contentView else { return }
 
-        let title = NSTextField(labelWithString: "让这台 Mac 可以被远程控制")
+        let title = NSTextField(labelWithString: String(localized: "Let this Mac be controlled remotely"))
         title.font = .systemFont(ofSize: 17, weight: .semibold)
         title.frame = NSRect(x: pad, y: h - 48, width: w - pad * 2, height: 22)
         content.addSubview(title)
 
         let intro = NSTextField(wrappingLabelWithString:
-            "需要以下系统权限。点「去授权」打开对应的系统设置,打开直控的开关;屏幕录制授权后需重新启动直控。")
+            String(localized: "RemoteMac needs these permissions. Click “Grant…” to open each System Settings pane and turn RemoteMac on."))
         intro.font = .systemFont(ofSize: 12)
         intro.textColor = .secondaryLabelColor
         intro.frame = NSRect(x: pad, y: h - 88, width: w - pad * 2, height: 34)
@@ -69,7 +69,7 @@ final class PermissionGuideController: NSObject, NSWindowDelegate {
             icon.frame = NSRect(x: pad, y: y + 20, width: 26, height: 26)
             content.addSubview(icon)
 
-            let name = NSTextField(labelWithString: permission.title + (permission.isRequired ? "" : "(可选)"))
+            let name = NSTextField(labelWithString: permission.title + (permission.isRequired ? "" : String(localized: " (optional)")))
             name.font = .systemFont(ofSize: 13, weight: .semibold)
             name.frame = NSRect(x: pad + 36, y: y + 30, width: 280, height: 18)
             content.addSubview(name)
@@ -80,7 +80,7 @@ final class PermissionGuideController: NSObject, NSWindowDelegate {
             detail.frame = NSRect(x: pad + 36, y: y, width: 300, height: 30)
             content.addSubview(detail)
 
-            let button = NSButton(title: "去授权", target: self, action: #selector(grantTapped(_:)))
+            let button = NSButton(title: String(localized: "Grant…"), target: self, action: #selector(grantTapped(_:)))
             button.bezelStyle = .rounded
             button.tag = HostPermission.allCases.firstIndex(of: permission)!
             button.frame = NSRect(x: w - pad - 96, y: y + 18, width: 96, height: 28)
@@ -94,22 +94,22 @@ final class PermissionGuideController: NSObject, NSWindowDelegate {
         footnote.frame = NSRect(x: pad, y: 84, width: w - pad * 2, height: 30)
         content.addSubview(footnote)
 
-        loginCheckbox = NSButton(checkboxWithTitle: "登录时自动启动被控端(常驻菜单栏)", target: nil, action: nil)
+        loginCheckbox = NSButton(checkboxWithTitle: String(localized: "Start the Host at login (stays in the menu bar)"), target: nil, action: nil)
         loginCheckbox.state = .on   // 推荐默认开:被控端的意义就是人不在跟前时也能连
         loginCheckbox.frame = NSRect(x: pad, y: 58, width: w - pad * 2, height: 20)
         content.addSubview(loginCheckbox)
 
-        relaunchButton = NSButton(title: "重新启动直控", target: self, action: #selector(relaunchTapped))
+        relaunchButton = NSButton(title: String(localized: "Restart RemoteMac"), target: self, action: #selector(relaunchTapped))
         relaunchButton.bezelStyle = .rounded
-        relaunchButton.frame = NSRect(x: pad - 6, y: 14, width: 130, height: 32)
+        relaunchButton.frame = NSRect(x: pad - 6, y: 14, width: 160, height: 32)
         content.addSubview(relaunchButton)
 
-        let later = NSButton(title: "稍后", target: self, action: #selector(laterTapped))
+        let later = NSButton(title: String(localized: "Later"), target: self, action: #selector(laterTapped))
         later.bezelStyle = .rounded
         later.frame = NSRect(x: w - pad - 200 + 6, y: 14, width: 92, height: 32)
         content.addSubview(later)
 
-        doneButton = NSButton(title: "完成", target: self, action: #selector(doneTapped))
+        doneButton = NSButton(title: String(localized: "Done"), target: self, action: #selector(doneTapped))
         doneButton.bezelStyle = .rounded
         doneButton.keyEquivalent = "\r"
         doneButton.frame = NSRect(x: w - pad - 100 + 6, y: 14, width: 100, height: 32)
@@ -131,11 +131,11 @@ final class PermissionGuideController: NSObject, NSWindowDelegate {
             switch row.permission.status {
             case .granted:
                 row.icon.stringValue = "✅"
-                row.button.title = "已授权"
+                row.button.title = String(localized: "Granted")
                 row.button.isEnabled = false
             case .missing, .unknown:
                 row.icon.stringValue = row.permission.isRequired ? "⚠️" : "○"
-                row.button.title = "去授权"
+                row.button.title = String(localized: "Grant…")
                 row.button.isEnabled = true
             }
         }
@@ -144,9 +144,9 @@ final class PermissionGuideController: NSObject, NSWindowDelegate {
         if ready {
             footnote.stringValue = ""
         } else if requestedScreenRecording && HostPermission.screenRecording.status != .granted {
-            footnote.stringValue = "已在系统设置中打开「屏幕录制」?点「重新启动直控」让它生效(或在系统弹窗中选「退出并重新打开」)。"
+            footnote.stringValue = String(localized: "Turned on Screen Recording in System Settings? Click “Restart RemoteMac” for it to take effect (or choose “Quit & Reopen” in the system prompt).")
         } else {
-            footnote.stringValue = "未完成必需权限时,控制端连得上但看不到画面或无法操作。"
+            footnote.stringValue = String(localized: "Without the required permissions, a Controller can connect but won’t see the screen or be able to control it.")
         }
     }
 

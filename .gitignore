@@ -18,4 +18,7 @@ Pods/
 *.local
 .env
 relay.conf
-.zhikong/
+.remotemac/
+
+# Release output (scripts/release.sh)
+dist/

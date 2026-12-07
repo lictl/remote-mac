@@ -59,7 +59,7 @@ final class HEVCSampleBufferBuilder {
             sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 1,
             sampleSizeArray: &sizeArr, sampleBufferOut: &sample)
         // 显示时机由 PreviewView 决定:默认打 DisplayImmediately(低延迟),
-        // ZHIKONG_SMOOTH=1 时按 PTS 走抖动缓冲。这里只带真实 PTS。
+        // REMOTEMAC_SMOOTH=1 时按 PTS 走抖动缓冲。这里只带真实 PTS。
         guard sampleStatus == noErr, let sample else { return nil }
         return sample
     }

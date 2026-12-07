@@ -1,13 +1,13 @@
 [Unit]
-Description=直控 WAN 中转 relay (zkrelay)
-Documentation=https://github.com/gityuantao/zhikong
+Description=RemoteMac WAN relay
+Documentation=https://github.com/lictl/remote-mac
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-# 端口 7777;改端口同时改两端 relay.conf / ZHIKONG_RELAY
-ExecStart=/usr/bin/python3 /root/zkrelay.py 7777
+# 端口 7777;改端口同时改两端 relay.conf / REMOTEMAC_RELAY
+ExecStart=/usr/bin/python3 /root/remotemac-relay.py 7777
 Restart=always
 RestartSec=2
 User=root

@@ -5,8 +5,8 @@ import ServiceManagement
 enum AppLifecycle {
     enum Role: String { case host, client }
 
-    private static let roleKey = "zhikong.role"
-    private static let guidePendingKey = "zhikong.permissionGuidePending"
+    private static let roleKey = "remotemac.role"
+    private static let guidePendingKey = "remotemac.permissionGuidePending"
 
     /// 记住的角色。只记被控端:它要开机自启、被系统「退出并重新打开」后直接回到服务状态。
     /// 控制端每次启动都可以重新选。
@@ -32,7 +32,7 @@ enum AppLifecycle {
         do {
             try p.run()
         } catch {
-            NSLog("[直控] 重启失败: \(error)")
+            NSLog("[RemoteMac] 重启失败: \(error)")
             return
         }
         NSApp.terminate(nil)
@@ -62,7 +62,7 @@ enum AppLifecycle {
             }
             return true
         } catch {
-            NSLog("[直控] 设置登录时启动失败: \(error)")
+            NSLog("[RemoteMac] 设置登录时启动失败: \(error)")
             return false
         }
     }

@@ -82,7 +82,7 @@ final class GestureCapture {
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .defaultTap,
             eventsOfInterest: mask, callback: callback,
             userInfo: Unmanaged.passUnretained(self).toOpaque()) else {
-            NSLog("[直控] 手势 CGEventTap 创建失败(需辅助功能权限)")
+            NSLog("[RemoteMac] 手势 CGEventTap 创建失败(需辅助功能权限)")
             return
         }
         let src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
@@ -90,7 +90,7 @@ final class GestureCapture {
         CGEvent.tapEnable(tap: tap, enable: true)
         self.tap = tap
         self.runLoopSource = src
-        NSLog("[直控] 触控板手势捕获已启动")
+        NSLog("[RemoteMac] 触控板手势捕获已启动")
     }
 
     // MARK: - 字段读取

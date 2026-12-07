@@ -4,7 +4,7 @@ import Foundation
 /// 输出新码率。**保护式 AIMD**:丢帧明显→快速乘性降(保跟手);持续通畅→缓慢加性升(到 ceiling 止)。
 ///
 /// 默认 ceiling = 起始码率 = 配置值 ⇒ **只降不升**(纯保护,无向上探测=无振荡)。
-/// 想"网好更清晰"就把 ceiling 调高于起始(env ZHIKONG_WAN_BITRATE_MAX),才允许向上探测。
+/// 想"网好更清晰"就把 ceiling 调高于起始(env REMOTEMAC_WAN_BITRATE_MAX),才允许向上探测。
 struct AdaptiveBitrateController {
     let floorBps: Int
     let ceilingBps: Int

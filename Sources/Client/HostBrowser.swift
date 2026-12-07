@@ -16,7 +16,7 @@ struct DiscoveredHost: Equatable {
 final class HostBrowser {
     var onChange: (([DiscoveredHost]) -> Void)?
 
-    private let queue = DispatchQueue(label: "com.zhikong.client.browser")
+    private let queue = DispatchQueue(label: "icu.lucas.RemoteMac.client.browser")
     private var browser: NWBrowser?
 
     func start() {
@@ -28,7 +28,7 @@ final class HostBrowser {
                 DispatchQueue.main.async { self?.onChange?(hosts) }
             }
             browser.stateUpdateHandler = { state in
-                if case .failed(let error) = state { NSLog("[直控-Client] 局域网浏览失败: \(error)") }
+                if case .failed(let error) = state { NSLog("[RemoteMac-Client] 局域网浏览失败: \(error)") }
             }
             browser.start(queue: self.queue)
             self.browser = browser

@@ -1,0 +1,1447 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    " (optional)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(可选)"
+          }
+        }
+      }
+    },
+    "%@  ✓ Paired": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@  ✓ 已配对"
+          }
+        }
+      }
+    },
+    "Accessibility": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "辅助功能"
+          }
+        }
+      }
+    },
+    "Allow remote control": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "允许远程控制"
+          }
+        }
+      }
+    },
+    "Automation › System Events": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动化 › 系统事件"
+          }
+        }
+      }
+    },
+    "Cancel": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消"
+          }
+        }
+      }
+    },
+    "Cancelled": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已取消"
+          }
+        }
+      }
+    },
+    "Can’t reach the relay. Check your network or the relay address (~/.remotemac/relay.conf).": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连不上中转。请检查网络，或中转地址配置(~/.remotemac/relay.conf)。"
+          }
+        }
+      }
+    },
+    "Can’t reach “%@”. Make sure it’s still running and on the same network as this Mac.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连不上「%@」。请确认它仍在运行、且与本机在同一网络。"
+          }
+        }
+      }
+    },
+    "Choose a Host on your network": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择局域网里的被控端"
+          }
+        }
+      }
+    },
+    "Click the room code to copy it": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点击远控码可复制"
+          }
+        }
+      }
+    },
+    "Click to copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点击复制"
+          }
+        }
+      }
+    },
+    "Connect": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接"
+          }
+        }
+      }
+    },
+    "Connected": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已连接"
+          }
+        }
+      }
+    },
+    "Connected to the relay (room %@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已连中转(房间 %@)"
+          }
+        }
+      }
+    },
+    "Connected to “%@”, but pairing didn’t complete. Make sure it’s running with “Allow remote control” turned on.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已连上「%@」,但配对验证没有完成。请确认它在运行且勾选了『允许远程控制』。"
+          }
+        }
+      }
+    },
+    "Connected, verifying the pairing secret…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已连接,正在验证配对口令…"
+          }
+        }
+      }
+    },
+    "Connecting to the relay (room %@)…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在连接中转(房间 %@)…"
+          }
+        }
+      }
+    },
+    "Connecting to “%@”…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在连接「%@」…"
+          }
+        }
+      }
+    },
+    "Connecting…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在连接…"
+          }
+        }
+      }
+    },
+    "Connection lost, reconnecting…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接中断,重连中…"
+          }
+        }
+      }
+    },
+    "Control another Mac remotely": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "远程控制别的 Mac"
+          }
+        }
+      }
+    },
+    "Controller": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "控制端"
+          }
+        }
+      }
+    },
+    "Copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拷贝"
+          }
+        }
+      }
+    },
+    "Copy pairing secret": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "复制配对口令"
+          }
+        }
+      }
+    },
+    "Cut": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剪切"
+          }
+        }
+      }
+    },
+    "Disconnected": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接断开"
+          }
+        }
+      }
+    },
+    "Done": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完成"
+          }
+        }
+      }
+    },
+    "Edit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "编辑"
+          }
+        }
+      }
+    },
+    "Enter a room code": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请输入远控码"
+          }
+        }
+      }
+    },
+    "Enter the Host’s room code": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入被控端的远控码"
+          }
+        }
+      }
+    },
+    "Enter the pairing secret (shown in the Host window)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请填入配对口令(显示在被控端窗口上)"
+          }
+        }
+      }
+    },
+    "Enter the secret shown on “%@”": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "填入「%@」窗口上显示的配对口令"
+          }
+        }
+      }
+    },
+    "Granted": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已授权"
+          }
+        }
+      }
+    },
+    "Grant…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "去授权"
+          }
+        }
+      }
+    },
+    "Hide %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏%@"
+          }
+        }
+      }
+    },
+    "Hide Others": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏其他"
+          }
+        }
+      }
+    },
+    "Host": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被控端"
+          }
+        }
+      }
+    },
+    "Keychain locked: unlock it, then toggle “Allow remote control”": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取配对口令:解锁钥匙串后切换一次『允许远程控制』"
+          }
+        }
+      }
+    },
+    "Keychain unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "钥匙串不可用"
+          }
+        }
+      }
+    },
+    "Later": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "稍后"
+          }
+        }
+      }
+    },
+    "Launch at login": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登录时启动"
+          }
+        }
+      }
+    },
+    "Launch at login (needs approval in System Settings)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登录时启动(待在系统设置中批准)"
+          }
+        }
+      }
+    },
+    "Let this Mac be controlled remotely": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "让这台 Mac 可以被远程控制"
+          }
+        }
+      }
+    },
+    "Lets the Controller’s mouse and keyboard act on this Mac. Required.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "让控制端的鼠标、键盘在这台 Mac 上生效。必需。"
+          }
+        }
+      }
+    },
+    "Local network · %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "局域网 · %@"
+          }
+        }
+      }
+    },
+    "Local network · encrypted": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "局域网 · 已加密"
+          }
+        }
+      }
+    },
+    "Minimize": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最小化"
+          }
+        }
+      }
+    },
+    "No Host found on the local network yet. Make sure RemoteMac is open in Host mode on the other Mac and that both are on the same network.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "还没有发现局域网里的被控端。请确认对方已打开「RemoteMac」选『被控端』,且在同一网络。"
+          }
+        }
+      }
+    },
+    "Pairing secret": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对口令"
+          }
+        }
+      }
+    },
+    "Pairing secret (enter it on the Controller the first time)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对口令(控制端首次连接时填入)"
+          }
+        }
+      }
+    },
+    "Pairing secret (remembered for “%@”)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对口令(已记住「%@」的口令)"
+          }
+        }
+      }
+    },
+    "Pairing secret (REMOTEMAC_SECRET / relay.conf)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对口令(REMOTEMAC_SECRET / relay.conf)"
+          }
+        }
+      }
+    },
+    "Pairing secret comes from REMOTEMAC_SECRET / relay.conf": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对口令来自 REMOTEMAC_SECRET / relay.conf"
+          }
+        }
+      }
+    },
+    "Paste": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "粘贴"
+          }
+        }
+      }
+    },
+    "Permissions…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "权限设置…"
+          }
+        }
+      }
+    },
+    "Quit": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出"
+          }
+        }
+      }
+    },
+    "Quit %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出%@"
+          }
+        }
+      }
+    },
+    "Quit RemoteMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出RemoteMac"
+          }
+        }
+      }
+    },
+    "Quit RemoteMac?": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出RemoteMac?"
+          }
+        }
+      }
+    },
+    "Read from configuration": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已从配置读取"
+          }
+        }
+      }
+    },
+    "Redo": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重做"
+          }
+        }
+      }
+    },
+    "Refresh room code": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刷新远控码"
+          }
+        }
+      }
+    },
+    "Regenerate": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新生成"
+          }
+        }
+      }
+    },
+    "Regenerate pairing secret…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新生成配对口令…"
+          }
+        }
+      }
+    },
+    "Regenerate the pairing secret?": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新生成配对口令?"
+          }
+        }
+      }
+    },
+    "Relay disconnected, reconnecting…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中转断开,重连中…"
+          }
+        }
+      }
+    },
+    "RemoteMac needs these permissions. Click “Grant…” to open each System Settings pane and turn RemoteMac on.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "需要以下系统权限。点「去授权」打开对应的系统设置,打开RemoteMac的开关。"
+          }
+        }
+      }
+    },
+    "RemoteMac · Controller connected": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RemoteMac · 控制端已连接"
+          }
+        }
+      }
+    },
+    "RemoteMac · Host permissions incomplete": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RemoteMac · 被控端权限未完成"
+          }
+        }
+      }
+    },
+    "RemoteMac · Remote control paused": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RemoteMac · 已暂停远程控制"
+          }
+        }
+      }
+    },
+    "RemoteMac · Waiting for a connection": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RemoteMac · 等待连接"
+          }
+        }
+      }
+    },
+    "RemoteMac — Connect": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RemoteMac — 连接"
+          }
+        }
+      }
+    },
+    "RemoteMac — Host": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RemoteMac — 被控端"
+          }
+        }
+      }
+    },
+    "RemoteMac — Host Permissions": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RemoteMac — 被控端权限"
+          }
+        }
+      }
+    },
+    "Restart RemoteMac": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新启动RemoteMac"
+          }
+        }
+      }
+    },
+    "Room code": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "远控码"
+          }
+        }
+      }
+    },
+    "Room code  %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "远控码  %@"
+          }
+        }
+      }
+    },
+    "Screen Recording": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "屏幕录制"
+          }
+        }
+      }
+    },
+    "Searching for Hosts on the local network…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在搜索局域网被控端…"
+          }
+        }
+      }
+    },
+    "Select All": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全选"
+          }
+        }
+      }
+    },
+    "Share this screen and let it be controlled": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把这台屏幕分享出去、被远程控制"
+          }
+        }
+      }
+    },
+    "Shares this Mac’s screen. Required; restart RemoteMac after granting.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共享这台 Mac 的屏幕画面。必需;授权后需重新启动RemoteMac。"
+          }
+        }
+      }
+    },
+    "Show Host window": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示被控端窗口"
+          }
+        }
+      }
+    },
+    "Shown in the Host window; remembered after connecting": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对口令(见被控端窗口,首次填入后自动记住)"
+          }
+        }
+      }
+    },
+    "Start the Host at login (stays in the menu bar)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登录时自动启动被控端(常驻菜单栏)"
+          }
+        }
+      }
+    },
+    "Stop using this Mac as a Host?": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不再把这台 Mac 作为被控端?"
+          }
+        }
+      }
+    },
+    "Switch role": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换角色"
+          }
+        }
+      }
+    },
+    "Switch to Controller…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "切换为控制端…"
+          }
+        }
+      }
+    },
+    "The Host disconnected": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被控端已断开"
+          }
+        }
+      }
+    },
+    "The Host disconnected…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被控端已断开…"
+          }
+        }
+      }
+    },
+    "The Host is offline": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被控端不在线"
+          }
+        }
+      }
+    },
+    "The Host is offline. Make sure RemoteMac is open on it with “Allow remote control” turned on, and that the room code matches.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被控端不在线。请确认对方已打开「RemoteMac」、勾选『允许远程控制』，且远控码一致。"
+          }
+        }
+      }
+    },
+    "The Host is offline. On the Host Mac, open RemoteMac → choose Host → turn on “Allow remote control”.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被控端不在线。请在被控端那台 Mac:\n打开「RemoteMac」→ 选『被控端』→ 勾选『允许远程控制』"
+          }
+        }
+      }
+    },
+    "The Host is offline. On the Host Mac, open RemoteMac → choose Host → turn on “Allow remote control”.\n(Room code: %@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被控端不在线。请在被控端那台 Mac:\n打开「RemoteMac」→ 选『被控端』→ 勾选『允许远程控制』\n(远控码:%@)"
+          }
+        }
+      }
+    },
+    "The Host is online but no picture arrived (check Screen Recording / the pairing secret)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被控端在线但未收到画面(检查屏幕录制/口令)"
+          }
+        }
+      }
+    },
+    "The Host is online but no picture arrives. On the Host, check:\n① Screen Recording is granted (System Settings › Privacy & Security; restart RemoteMac after granting)\n② RemoteMac is running normally (try toggling “Allow remote control” once)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被控端在线,但收不到画面。请检查被控端:\n① 已授权『屏幕录制』(系统设置›隐私与安全性,授权后需重启「RemoteMac」)\n② 被控端「RemoteMac」运行正常(可在被控端切换一次『允许远程控制』)"
+          }
+        }
+      }
+    },
+    "The Host is online, but pairing didn’t complete (poor network?). Please try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被控端在线,但配对验证没有完成(网络太差?)。请重试。"
+          }
+        }
+      }
+    },
+    "The Host is online, receiving picture…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被控端在线,正在接收画面…"
+          }
+        }
+      }
+    },
+    "The Host is online, verifying the pairing secret…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被控端在线,正在验证配对口令…"
+          }
+        }
+      }
+    },
+    "The Host isn’t online yet, waiting for it…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被控端暂未在线,等待对方开启…"
+          }
+        }
+      }
+    },
+    "The Host service stops, the menu bar icon goes away and launch at login is turned off. You can choose a role again afterwards.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被控服务会停止,菜单栏图标消失,并取消登录时启动。之后可在角色选择里重新选择。"
+          }
+        }
+      }
+    },
+    "The Host went offline (it quit or refreshed its room code). Please connect again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被控端已离线（已退出或刷新了远控码），请重新连接"
+          }
+        }
+      }
+    },
+    "The old secret stops working immediately: the current connection drops and every Controller must enter the new secret to connect again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旧口令立即失效:当前连接会断开,所有控制端都需要填入新口令才能再连。"
+          }
+        }
+      }
+    },
+    "The pairing secret doesn’t match the Host (or this room code is taken by another device).": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对口令与被控端不一致(或该远控码已被其它设备占用)。"
+          }
+        }
+      }
+    },
+    "This Mac can’t be controlled remotely until RemoteMac is opened again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出后这台 Mac 将无法被远程控制,直到下次启动RemoteMac。"
+          }
+        }
+      }
+    },
+    "Tip: to pass keyboard shortcuts through, grant Accessibility in System Settings › Privacy & Security, then restart": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提示:键盘快捷键透传需在 系统设置›隐私›辅助功能 授权后重启"
+          }
+        }
+      }
+    },
+    "Trackpad gestures for switching desktops / Mission Control. Optional.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "触控板手势切换桌面 / 调度中心。可选。"
+          }
+        }
+      }
+    },
+    "Turned on Screen Recording in System Settings? Click “Restart RemoteMac” for it to take effect (or choose “Quit & Reopen” in the system prompt).": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已在系统设置中打开「屏幕录制」?点「重新启动RemoteMac」让它生效(或在系统弹窗中选「退出并重新打开」)。"
+          }
+        }
+      }
+    },
+    "Undo": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撤销"
+          }
+        }
+      }
+    },
+    "Use this Mac as": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台 Mac 当作"
+          }
+        }
+      }
+    },
+    "Window": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "窗口"
+          }
+        }
+      }
+    },
+    "Without the required permissions, a Controller can connect but won’t see the screen or be able to control it.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未完成必需权限时,控制端连得上但看不到画面或无法操作。"
+          }
+        }
+      }
+    },
+    "Wrong pairing secret. Check the pairing secret shown in the Host window.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对口令不正确。请核对被控端窗口上显示的配对口令。"
+          }
+        }
+      }
+    },
+    "Zoom": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "缩放"
+          }
+        }
+      }
+    },
+    "‹ Switch role": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "‹ 切换角色"
+          }
+        }
+      }
+    },
+    "↻ Refresh": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "↻ 刷新"
+          }
+        }
+      }
+    },
+    "⊘ No pairing secret, service not started": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⊘ 无配对口令,未启动服务"
+          }
+        }
+      }
+    },
+    "⊘ Off": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⊘ 已关闭"
+          }
+        }
+      }
+    },
+    "⊘ Remote control paused": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⊘ 远程控制已暂停"
+          }
+        }
+      }
+    },
+    "○ Waiting for a connection": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "○ 等待连接"
+          }
+        }
+      }
+    },
+    "○ Waiting for a Controller": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "○ 等待控制端连接"
+          }
+        }
+      }
+    },
+    "● Controller connected": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "● 控制端已连接"
+          }
+        }
+      }
+    },
+    "⚠️ A device tried to connect with the wrong pairing secret and was refused": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⚠️ 有设备尝试连接但配对口令不符,已拒绝"
+          }
+        }
+      }
+    },
+    "⚠️ Couldn’t write to the Keychain; the pairing secret was not changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⚠️ 钥匙串写入失败,配对口令未更改"
+          }
+        }
+      }
+    },
+    "⚠️ Permissions incomplete — click to set up…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⚠️ 权限未完成 — 点此设置…"
+          }
+        }
+      }
+    },
+    "⚠️ Permissions incomplete — click “Permissions…” at the top right": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⚠️ 权限未完成 — 点右上角「权限设置…」"
+          }
+        }
+      }
+    },
+    "⚠️ Relay refused: this room code is taken. Click “Refresh” to get a new one.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⚠️ 中转拒绝:该远控码被占用,请点「刷新」换一个"
+          }
+        }
+      }
+    },
+    "✓ Copied to the clipboard": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "✓ 已复制到剪贴板"
+          }
+        }
+      }
+    },
+    "✓ Pairing secret copied": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "✓ 配对口令已复制"
+          }
+        }
+      }
+    },
+    "🔬 Gesture diagnostics — follow the terminal prompts and send back the log": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "🔬 手势诊断模式 — 按终端提示做动作,日志发回"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

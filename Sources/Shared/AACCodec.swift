@@ -62,7 +62,7 @@ final class AACCodec {
             outStatus.pointee = .haveData
             return pcm
         }
-        if status == .error { if let err { NSLog("[直控][音频] AAC 编码失败: \(err)") }; return [] }
+        if status == .error { if let err { NSLog("[RemoteMac][音频] AAC 编码失败: \(err)") }; return [] }
         return extractPackets(out)
     }
 
@@ -108,7 +108,7 @@ final class AACCodec {
             outStatus.pointee = .haveData
             return comp
         }
-        if status == .error { if let err { NSLog("[直控][音频] AAC 解码失败: \(err)") }; return nil }
+        if status == .error { if let err { NSLog("[RemoteMac][音频] AAC 解码失败: \(err)") }; return nil }
         return outPCM.frameLength > 0 ? outPCM : nil
     }
 }

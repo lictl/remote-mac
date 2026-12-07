@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-直控 WAN 中转 relay —— 跑在公网 VPS 上,把两台 Mac(Host 被控 / Client 远控)按房间号配对、
+RemoteMac WAN 中转 relay —— 跑在公网 VPS 上,把两台 Mac(Host 被控 / Client 远控)按房间号配对、
 字节级双向转发。两端都【出站】连本服务器,故不惧家里双层 NAT + 无公网(出站连接天然穿透 NAT)。
 
 适配用户实际网络:P2P 直连打不通 → 本就得中转 → 直接中转,比 WebRTC+coturn 简单一个数量级,
@@ -29,7 +29,7 @@ TOKEN 推不出会话密钥;中转仍只是转发密文。
 经 HKDF 派生,口令绝不发给本中转)——本中转只看得到明文的长度前缀、房间码、房间令牌与密文,
 无法解密/篡改会话内容。
 
-用法:python3 zkrelay.py [PORT]   (默认 7777;记得在主机商安全组放行该 TCP 端口)
+用法:python3 remotemac-relay.py [PORT]   (默认 7777;记得在主机商安全组放行该 TCP 端口)
 """
 import asyncio
 import logging
@@ -43,7 +43,7 @@ CHUNK = 65536
 DROP_THRESHOLD = 1024 * 1024  # 1MB
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-log = logging.getLogger("zkrelay")
+log = logging.getLogger("remotemac-relay")
 
 # room -> { "HOST": writer_or_None, "CLIENT": writer_or_None, "token": str }
 # (不用 PEP585/604 类型注解,兼容 VPS 上较老的 Python 3.7+)
@@ -114,7 +114,7 @@ def _notify(writer, present):
 async def handle(reader, writer):
     addr = writer.get_extra_info("peername")
     # 1) 握手行。ValueError:readline 在行长超过 asyncio 流默认 limit(64KB)时抛——
-    #    乱连的非直控客户端常触发;不接住会让本协程带异常退出且 writer 永不关闭(连接泄漏)。
+    #    乱连的非RemoteMac客户端常触发;不接住会让本协程带异常退出且 writer 永不关闭(连接泄漏)。
     try:
         line = await asyncio.wait_for(reader.readline(), timeout=HANDSHAKE_TIMEOUT)
     except (asyncio.TimeoutError, ConnectionError, ValueError):
@@ -223,7 +223,7 @@ async def handle(reader, writer):
 
 async def main():
     server = await asyncio.start_server(handle, "0.0.0.0", PORT)
-    log.info("直控中转已启动,监听 0.0.0.0:%d", PORT)
+    log.info("RemoteMac中转已启动,监听 0.0.0.0:%d", PORT)
     async with server:
         await server.serve_forever()
 

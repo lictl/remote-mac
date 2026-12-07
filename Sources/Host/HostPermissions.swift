@@ -16,17 +16,17 @@ enum HostPermission: CaseIterable {
 
     var title: String {
         switch self {
-        case .screenRecording: return "屏幕录制"
-        case .accessibility:   return "辅助功能"
-        case .automation:      return "自动化 › 系统事件"
+        case .screenRecording: return String(localized: "Screen Recording")
+        case .accessibility:   return String(localized: "Accessibility")
+        case .automation:      return String(localized: "Automation › System Events")
         }
     }
 
     var detail: String {
         switch self {
-        case .screenRecording: return "共享这台 Mac 的屏幕画面。必需;授权后需重新启动直控。"
-        case .accessibility:   return "让控制端的鼠标、键盘在这台 Mac 上生效。必需。"
-        case .automation:      return "触控板手势切换桌面 / 调度中心。可选。"
+        case .screenRecording: return String(localized: "Shares this Mac’s screen. Required; restart RemoteMac after granting.")
+        case .accessibility:   return String(localized: "Lets the Controller’s mouse and keyboard act on this Mac. Required.")
+        case .automation:      return String(localized: "Trackpad gestures for switching desktops / Mission Control. Optional.")
         }
     }
 

@@ -28,7 +28,7 @@ final class HEVCEncoder {
             VTCompressionSessionCompleteFrames(s, untilPresentationTimeStamp: .invalid)
             VTCompressionSessionInvalidate(s)
             session = nil
-            NSLog("[直控] 输入尺寸变化 %dx%d → %dx%d,重建编码器", sessionWidth, sessionHeight, w, h)
+            NSLog("[RemoteMac] 输入尺寸变化 %dx%d → %dx%d,重建编码器", sessionWidth, sessionHeight, w, h)
         }
         if session == nil { setup(width: w, height: h) }
         let session = self.session
@@ -83,7 +83,7 @@ final class HEVCEncoder {
             imageBufferAttributes: nil, compressedDataAllocator: nil,
             outputCallback: nil, refcon: nil, compressionSessionOut: &s)
         guard createStatus == noErr, let s else {
-            NSLog("[直控] VTCompressionSessionCreate 失败: \(createStatus)")
+            NSLog("[RemoteMac] VTCompressionSessionCreate 失败: \(createStatus)")
             return
         }
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
@@ -106,7 +106,7 @@ final class HEVCEncoder {
         session = s
         sessionWidth = width
         sessionHeight = height
-        NSLog("[直控] 编码器就绪 %dx%d 低延迟码控", width, height)
+        NSLog("[RemoteMac] 编码器就绪 %dx%d 低延迟码控", width, height)
     }
 
     private func handleEncoded(_ sbuf: CMSampleBuffer) {

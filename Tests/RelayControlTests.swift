@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZhiKong
+@testable import RemoteMac
 
 final class RelayControlTests: XCTestCase {
     func test_presence_roundTrip() {
@@ -23,7 +23,7 @@ final class RelayControlTests: XCTestCase {
         XCTAssertEqual(RelayControl.decodeReject(Data([0x5A, 0x4B, 0x52, 0x58, 99])), .tokenMismatch)  // 未知原因也算拒绝
     }
 
-    /// 与 zkrelay.py 线格式一致:长度 5 + b'ZKRX' + reason。
+    /// 与 remotemac-relay.py 线格式一致:长度 5 + b'ZKRX' + reason。
     func test_reject_matchesRelayWireFormat() {
         var framer = StreamFramer()
         let frames = framer.append(Data([0, 0, 0, 5, 0x5A, 0x4B, 0x52, 0x58, 1]))

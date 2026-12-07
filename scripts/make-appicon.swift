@@ -3,7 +3,7 @@ import CoreGraphics
 import ImageIO
 import UniformTypeIdentifiers
 
-// Renders the 直控 (ZhiKong) app icon from the source artwork
+// Renders the RemoteMac (RemoteMac) app icon from the source artwork
 // (assets/logo-source.png): center-cropped to square, with native macOS
 // rounded corners (full-bleed). Pure ImageIO/CoreGraphics, no extra deps.
 //

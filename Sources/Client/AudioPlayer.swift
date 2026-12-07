@@ -96,7 +96,7 @@ final class AudioPlayer {
         if !attached { engine.attach(player); attached = true }
         engine.connect(player, to: engine.mainMixerNode, format: f)
         do { try engine.start() } catch {
-            NSLog("[直控] 音频引擎启动失败: \(error)")
+            NSLog("[RemoteMac] 音频引擎启动失败: \(error)")
             return nil
         }
         format = f

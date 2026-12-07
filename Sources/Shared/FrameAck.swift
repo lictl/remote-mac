@@ -123,7 +123,7 @@ final class VideoPacer {
         if !acked && t - oldest.sentAt > Self.noAckGiveUp {
             disabled = true
             inFlight.removeAll()
-            NSLog("[直控] 控制端不回执视频帧(旧版本?),停用发送节流")
+            NSLog("[RemoteMac] 控制端不回执视频帧(旧版本?),停用发送节流")
             return false
         }
         let limit = minRTT.map { $0 + slack } ?? initialLimit

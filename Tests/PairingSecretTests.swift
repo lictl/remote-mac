@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZhiKong
+@testable import RemoteMac
 
 final class PairingSecretTests: XCTestCase {
     func test_generate_formatAndAlphabet() {

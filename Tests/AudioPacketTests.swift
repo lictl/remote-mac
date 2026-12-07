@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZhiKong
+@testable import RemoteMac
 
 final class AudioPacketTests: XCTestCase {
     private func pcm(_ floats: [Float]) -> Data {

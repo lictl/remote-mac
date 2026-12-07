@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZhiKong
+@testable import RemoteMac
 
 final class VideoFramePacketTests: XCTestCase {
     func test_roundTrip_keyframeWithParameterSets() {

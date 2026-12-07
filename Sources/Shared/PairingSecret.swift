@@ -4,7 +4,7 @@ import Security
 /// 配对口令 —— 端到端加密与认证的唯一根(协议 v2 起**必需**,不再有明文/房间码派生的退化模式)。
 ///
 /// 来源优先级(两端相同):
-///   1. 配置:`ZHIKONG_SECRET` / `~/.zhikong/relay.conf` 第 2 字段(高级用户、无人值守部署);
+///   1. 配置:`REMOTEMAC_SECRET` / `~/.remotemac/relay.conf` 第 2 字段(高级用户、无人值守部署);
 ///   2. 钥匙串:被控端首次运行**自动生成**并存下;控制端在连接窗口粘贴一次后存下。
 ///
 /// 生成的口令形如 `ABCDE-FGHJK-MNPQR-STUVW`:20 个字符取自远控码同一套去歧义字母表(31 个),
@@ -44,7 +44,7 @@ enum PairingStore {
         static func client(forHost hostID: String) -> Account { Account(rawValue: "client.host.\(hostID)") }
     }
 
-    private static let service = "com.zhikong.pairing"
+    private static let service = "icu.lucas.RemoteMac.pairing"
 
     /// 钥匙串不可用(锁定、用户拒绝授权、签名变化导致 ACL 不符…)。与"没有这一项"严格区分:
     /// 读失败时绝不能当成首次运行去生成新口令——那会悄悄换掉口令,所有已配对的控制端全部失效。
@@ -63,7 +63,7 @@ enum PairingStore {
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess else {
-            NSLog("[直控] 钥匙串读取失败: %d", status)
+            NSLog("[RemoteMac] 钥匙串读取失败: %d", status)
             throw Unavailable(status: status)
         }
         guard let data = item as? Data, let s = String(data: data, encoding: .utf8), !s.isEmpty else { return nil }
@@ -81,14 +81,14 @@ enum PairingStore {
         let status = SecItemUpdate(base as CFDictionary, [kSecValueData as String: data] as CFDictionary)
         if status == errSecSuccess { return true }
         guard status == errSecItemNotFound else {
-            NSLog("[直控] 钥匙串写入失败: %d", status)
+            NSLog("[RemoteMac] 钥匙串写入失败: %d", status)
             return false
         }
         var add = base
         add[kSecValueData as String] = data
-        add[kSecAttrLabel as String] = "直控 配对口令 (\(account.rawValue))"
+        add[kSecAttrLabel as String] = "RemoteMac pairing secret (\(account.rawValue))"
         let addStatus = SecItemAdd(add as CFDictionary, nil)
-        if addStatus != errSecSuccess { NSLog("[直控] 钥匙串写入失败: %d", addStatus) }
+        if addStatus != errSecSuccess { NSLog("[RemoteMac] 钥匙串写入失败: %d", addStatus) }
         return addStatus == errSecSuccess
     }
 }

@@ -7,7 +7,7 @@ import CoreMedia
 /// ## 默认:低延迟模式(解码即显示)
 /// 远程桌面要的是"跟手":拖窗口时每一帧多等几十毫秒都能感觉到。默认给每帧打
 /// `DisplayImmediately`,解码完下一个刷新就上屏,不经任何缓冲;网络抖动表现为偶尔一帧早/晚,
-/// 而不是整体延迟。`ZHIKONG_SMOOTH=1` 切回下面的抖动缓冲(更平滑、多 25–160ms 延迟,适合看视频)。
+/// 而不是整体延迟。`REMOTEMAC_SMOOTH=1` 切回下面的抖动缓冲(更平滑、多 25–160ms 延迟,适合看视频)。
 ///
 /// ## 可选:抖动缓冲模式。`AVSampleBufferDisplayLayer` + `AVSampleBufferRenderSynchronizer` 时基播放:
 /// 帧带绝对 PTS,靠把时基对齐到 (PTS - targetDelay) 实现"延迟 targetDelay 后按 PTS 匀速显示"的抖动缓冲。
@@ -20,8 +20,8 @@ import CoreMedia
 ///    单帧偶发尖峰不会触发加大,也不会打断缩小通道 → 收敛到"刚好够吸住当前抖动"的最小缓冲。
 /// 仅"大扰动(|误差|>200ms,暂停/burst 回灌)"与渲染器失败才硬重锚(罕见,跳一下可接受)。
 class PreviewView: NSView {
-    /// 抖动缓冲模式开关(`ZHIKONG_SMOOTH=1`);默认低延迟。
-    static let smoothPlayback = ProcessInfo.processInfo.environment["ZHIKONG_SMOOTH"] == "1"
+    /// 抖动缓冲模式开关(`REMOTEMAC_SMOOTH=1`);默认低延迟。
+    static let smoothPlayback = ProcessInfo.processInfo.environment["REMOTEMAC_SMOOTH"] == "1"
 
     private let displayLayer = AVSampleBufferDisplayLayer()
     private let synchronizer = AVSampleBufferRenderSynchronizer()
@@ -151,11 +151,11 @@ class PreviewView: NSView {
                 let new = min(targetDelay + Adaptive.raiseStep, Adaptive.maxDelay)
                 if new != targetDelay {
                     targetDelay = new
-                    NSLog("[直控][缓冲] ↑ %.0fms(濒欠载 %d/%d 帧)", targetDelay * 1000, underrunInWindow, framesInWindow)
+                    NSLog("[RemoteMac][buffer] ↑ %.0fms(濒欠载 %d/%d 帧)", targetDelay * 1000, underrunInWindow, framesInWindow)
                 }
             } else if underrunInWindow == 0, targetDelay > Adaptive.minDelay {
                 targetDelay = max(targetDelay - Adaptive.lowerStep, Adaptive.minDelay)
-                NSLog("[直控][缓冲] ↓ %.0fms(整窗无欠载)", targetDelay * 1000)
+                NSLog("[RemoteMac][buffer] ↓ %.0fms(整窗无欠载)", targetDelay * 1000)
             }
             resetWindow()
         }

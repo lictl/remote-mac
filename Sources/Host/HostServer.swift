@@ -49,7 +49,7 @@ final class HostServer {
         init(conn: NWConnection, isRelay: Bool) { self.conn = conn; self.isRelay = isRelay }
     }
 
-    private let queue = DispatchQueue(label: "com.zhikong.host.server")
+    private let queue = DispatchQueue(label: "icu.lucas.RemoteMac.host.server")
     private var keys: PairingKeys?
     private var listener: NWListener?
     private var relayConfig: RelayConfig?
@@ -77,7 +77,7 @@ final class HostServer {
 
     // MARK: - 启停
 
-    /// 局域网:Bonjour 广播 `_zhikong._tcp` 并接受连接。线程安全(工作体在内部队列)。
+    /// 局域网:Bonjour 广播 `_remotemac._tcp` 并接受连接。线程安全(工作体在内部队列)。
     func start(serviceName: String = HostIdentity.displayName, hostID: String = HostIdentity.id, keys: PairingKeys) {
         queue.async { [weak self] in
             guard let self else { return }
@@ -85,7 +85,7 @@ final class HostServer {
             let tcp = NWProtocolTCP.Options()
             tcp.noDelay = true   // 关闭 Nagle:小包立即发,避免实时流"攒包→突发"
             guard let listener = try? NWListener(using: NWParameters(tls: nil, tcp: tcp)) else {
-                NSLog("[直控] HostServer 启动失败:无法创建 NWListener")
+                NSLog("[RemoteMac] HostServer 启动失败:无法创建 NWListener")
                 return
             }
             listener.service = NWListener.Service(name: serviceName, type: LANService.type, domain: nil,
@@ -154,13 +154,13 @@ final class HostServer {
         // 认证时限:到点仍未成为活动会话 → 断开(防止占着未认证名额)。
         queue.asyncAfter(deadline: .now() + Self.handshakeTimeout) { [weak self, weak link] in
             guard let self, let link, self.isLive(link), self.active?.link !== link else { return }
-            NSLog("[直控] 局域网连接认证超时,断开")
+            NSLog("[RemoteMac] 局域网连接认证超时,断开")
             link.conn.cancel()
         }
     }
 
     private func evict(_ link: Link) {
-        NSLog("[直控] 未认证连接过多,断开最老的一条")
+        NSLog("[RemoteMac] 未认证连接过多,断开最老的一条")
         lanLinks.removeAll { $0 === link }
         link.conn.cancel()
     }
@@ -179,7 +179,7 @@ final class HostServer {
             case .ready:
                 self.relayWasRejected = false
                 conn.send(content: config.handshake(role: "HOST", keys: keys), completion: .contentProcessed { _ in })
-                NSLog("[直控] 已连中转 %@:%d room=%@", config.host, Int(config.port), config.room)
+                NSLog("[RemoteMac] 已连中转 %@:%d room=%@", config.host, Int(config.port), config.room)
                 self.receive(on: link)
             case .failed, .cancelled:
                 self.linkClosed(link)
@@ -246,7 +246,7 @@ final class HostServer {
                 }
             }
             if link.framer.poisoned {
-                NSLog("[直控] 反向流帧长异常,断开连接")
+                NSLog("[RemoteMac] 反向流帧长异常,断开连接")
                 link.conn.cancel()
                 return
             }
@@ -270,7 +270,7 @@ final class HostServer {
                 return true
             }
             if RelayControl.decodeReject(frame) != nil {
-                NSLog("[直控] 中转拒绝加入:房间令牌不符(远控码被占用?)")
+                NSLog("[RemoteMac] 中转拒绝加入:房间令牌不符(远控码被占用?)")
                 relayWasRejected = true
                 onRelayRejected?()
                 return false
@@ -290,7 +290,7 @@ final class HostServer {
             guard let hs = link.pending else { return link.isRelay }
             link.pending = nil
             guard let session = hs.verifyConfirm(frame) else {
-                NSLog("[直控] 控制端配对口令不符,拒绝")
+                NSLog("[RemoteMac] 控制端配对口令不符,拒绝")
                 onAuthFailed?()
                 return link.isRelay
             }

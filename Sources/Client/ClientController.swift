@@ -17,7 +17,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     private var discoveredHosts: [DiscoveredHost] = []
     /// 当前选中的被控端 ID(列表刷新时据此保持选择);记住上次连过的,下次预选。
     private var selectedHostID: String?
-    private static let lastHostKey = "zhikong.lastHostID"
+    private static let lastHostKey = "remotemac.lastHostID"
     /// 本次连接的被控端 ID(认证成功后按它存口令)。nil = 外网。
     private var attemptHostID: String?
     /// 配对口令输入(被控端窗口上显示;连上成功后存钥匙串,下次自动预填)。
@@ -42,7 +42,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
     /// 外网中转基配置(地址 + 口令);连接时以它为底 `with(room:)`。nil=局域网(无需码)。
     private var relayConfigBase: RelayConfig?
-    /// 口令来自配置(ZHIKONG_SECRET / relay.conf)→ 输入框禁用。
+    /// 口令来自配置(REMOTEMAC_SECRET / relay.conf)→ 输入框禁用。
     private var secretFromConfig = false
     /// 本次连接用的口令;认证成功后才写入钥匙串(输错的不存)。
     private var attemptSecret: String?
@@ -82,9 +82,9 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         buildSessionWindow()
 
         // 手势诊断模式:只跑被动探针,不连、不弹会话窗口。
-        if ProcessInfo.processInfo.environment["ZHIKONG_GESTURE_PROBE"] == "1" {
+        if ProcessInfo.processInfo.environment["REMOTEMAC_GESTURE_PROBE"] == "1" {
             _ = keyCapture.ensureAccessibility()
-            setConnectStatus("🔬 手势诊断模式 — 按终端提示做动作,日志发回")
+            setConnectStatus(String(localized: "🔬 Gesture diagnostics — follow the terminal prompts and send back the log"))
             connectWindow.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             GestureProbe.start()
@@ -108,17 +108,17 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     private func buildConnectWindow() {
         connectWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 360, height: 130),
                                  styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-        connectWindow.title = "直控 — 连接"
+        connectWindow.title = String(localized: "RemoteMac — Connect")
         connectWindow.isReleasedWhenClosed = false
         guard let content = connectWindow.contentView else { return }
 
         // ‹ 切换角色(左上角,左缘与输入框对齐)
-        backButton = makeLinkLabel("‹ 切换角色", target: self, action: #selector(switchRoleTapped))
+        backButton = makeLinkLabel(String(localized: "‹ Switch role"), target: self, action: #selector(switchRoleTapped))
         content.addSubview(backButton)
 
         // 一行:远控码输入框(左)+「连接」按钮(右)
         codeField = NSTextField(string: "")
-        codeField.placeholderString = "远控码"
+        codeField.placeholderString = String(localized: "Room code")
         codeField.font = .monospacedSystemFont(ofSize: 16, weight: .bold)
         codeField.alignment = .center
         codeField.delegate = self   // 回车连接靠 delegate(只在真按回车时触发,不会启动时自动连)
@@ -130,12 +130,12 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         hostPopup.isHidden = true
         content.addSubview(hostPopup)
 
-        connectButton = NSButton(title: "连接", target: self, action: #selector(connectTapped))
+        connectButton = NSButton(title: String(localized: "Connect"), target: self, action: #selector(connectTapped))
         connectButton.bezelStyle = .rounded
         content.addSubview(connectButton)
 
         // 输入说明(放在输入框下方)
-        captionLabel = NSTextField(labelWithString: "输入被控端的远控码")
+        captionLabel = NSTextField(labelWithString: String(localized: "Enter the Host’s room code"))
         captionLabel.font = .systemFont(ofSize: 11)
         captionLabel.textColor = .secondaryLabelColor
         captionLabel.alignment = .left
@@ -143,16 +143,17 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
         // 配对口令(被控端窗口上显示,首次填入后记住)
         secretField = NSTextField(string: "")
-        secretField.placeholderString = "配对口令"
+        secretField.placeholderString = String(localized: "Pairing secret")
         secretField.font = .monospacedSystemFont(ofSize: 13, weight: .medium)
         secretField.alignment = .center
         secretField.delegate = self
         content.addSubview(secretField)
 
-        secretCaption = NSTextField(labelWithString: "配对口令(见被控端窗口,首次填入后自动记住)")
+        secretCaption = NSTextField(labelWithString: String(localized: "Shown in the Host window; remembered after connecting"))
         secretCaption.font = .systemFont(ofSize: 11)
         secretCaption.textColor = .secondaryLabelColor
         secretCaption.alignment = .left
+        secretCaption.lineBreakMode = .byTruncatingMiddle   // 含被控端名字的提示可能很长
         content.addSubview(secretCaption)
 
         // 状态/提示:多行自动换行,**仅在有内容时撑高窗口**(无内容时窗口保持紧凑)。
@@ -225,7 +226,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     private func buildSessionWindow() {
         sessionWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1146, height: 480),
                                  styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
-        sessionWindow.title = "直控"
+        sessionWindow.title = "RemoteMac"
         sessionWindow.isReleasedWhenClosed = false
         sessionWindow.delegate = self
         controlView = RemoteControlView(frame: sessionWindow.contentView!.bounds)
@@ -255,7 +256,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         if connecting { cancelConnecting(); return }   // 连接中再点同一按钮 = 取消
         guard !sessionWindow.isVisible else { return }   // 已在会话不处理
         guard let secret = resolveSecret() else {
-            showConnectError("请填入配对口令(显示在被控端窗口上)")
+            showConnectError(String(localized: "Enter the pairing secret (shown in the Host window)"))
             connectWindow.makeFirstResponder(secretField)
             return
         }
@@ -264,15 +265,15 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         let keys = PairingKeys(secret: secret)
         if let base = relayConfigBase {   // 外网
             let code = RoomCode.normalize(codeField.stringValue)   // 去空格 + 转大写,避免大小写不匹配
-            guard !code.isEmpty else { showConnectError("请输入远控码"); return }
+            guard !code.isEmpty else { showConnectError(String(localized: "Enter a room code")); return }
             codeField.stringValue = code
-            UserDefaults.standard.set(code, forKey: "zhikong.lastRoom")   // 记住,下次预填
+            UserDefaults.standard.set(code, forKey: "remotemac.lastRoom")   // 记住,下次预填
             beginConnecting()
             conn.reconnect(to: base.with(room: code), keys: keys)   // 首次连接/换房间统一走 reconnect
             startFeedbackTimer()
         } else {                          // 局域网:只连用户选中的那一台
             guard let host = selectedHost else {
-                showConnectError("还没有发现局域网里的被控端。请确认对方已打开「直控」选『被控端』,且在同一网络。")
+                showConnectError(String(localized: "No Host found on the local network yet. Make sure RemoteMac is open in Host mode on the other Mac and that both are on the same network."))
                 return
             }
             attemptHostID = host.id
@@ -295,14 +296,14 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         discoveredHosts = hosts
         hostPopup.removeAllItems()
         guard !hosts.isEmpty else {
-            hostPopup.addItem(withTitle: "正在搜索局域网被控端…")
+            hostPopup.addItem(withTitle: String(localized: "Searching for Hosts on the local network…"))
             hostPopup.isEnabled = false
             return
         }
         hostPopup.isEnabled = !connecting
         for host in hosts {
             let paired = Self.storedSecret(forHost: host.id, fallback: false) != nil
-            hostPopup.addItem(withTitle: paired ? "\(host.name)  ✓ 已配对" : host.name)
+            hostPopup.addItem(withTitle: paired ? String(localized: "\(host.name)  ✓ Paired") : host.name)
         }
         let preferred = [selectedHostID, UserDefaults.standard.string(forKey: Self.lastHostKey)]
             .compactMap { $0 }.first { id in hosts.contains { $0.id == id } } ?? hosts[0].id
@@ -325,8 +326,8 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         secretField.stringValue = Self.storedSecret(forHost: id, fallback: true) ?? ""
         if let host = selectedHost {
             secretCaption.stringValue = secretField.stringValue.isEmpty
-                ? "填入「\(host.name)」窗口上显示的配对口令"
-                : "配对口令(已记住「\(host.name)」的口令)"
+                ? String(localized: "Enter the secret shown on “\(host.name)”")
+                : String(localized: "Pairing secret (remembered for “\(host.name)”)")
         }
     }
 
@@ -370,9 +371,14 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         sawTransportReady = false
         controlView.clear()
         connectButton.isEnabled = true       // 连接中保持可点 → 充当「取消」
-        connectButton.title = "取消"
+        connectButton.title = String(localized: "Cancel")
         hostPopup.isEnabled = false   // 连接中不可换被控端
-        setConnectStatus(relayConfigBase != nil ? "正在连接…" : "正在连接「\(selectedHost?.name ?? "被控端")」…")
+        if relayConfigBase != nil {
+            setConnectStatus(String(localized: "Connecting…"))
+        } else {
+            let name = selectedHost?.name ?? String(localized: "Host")
+            setConnectStatus(String(localized: "Connecting to “\(name)”…"))
+        }
         connectTimeoutTimer?.invalidate()
         connectTimeoutTimer = Timer.scheduledTimer(withTimeInterval: ClientController.connectTimeout, repeats: false) { [weak self] _ in
             self?.connectTimedOut()
@@ -384,16 +390,16 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         guard connecting else { return }
         let reason: String
         if relayConfigBase == nil {
-            let name = selectedHost?.name ?? "被控端"
+            let name = selectedHost?.name ?? String(localized: "Host")
             reason = sawTransportReady
-                ? "已连上「\(name)」,但配对验证没有完成。请确认它在运行且勾选了『允许远程控制』。"
-                : "连不上「\(name)」。请确认它仍在运行、且与本机在同一网络。"
+                ? String(localized: "Connected to “\(name)”, but pairing didn’t complete. Make sure it’s running with “Allow remote control” turned on.")
+                : String(localized: "Can’t reach “\(name)”. Make sure it’s still running and on the same network as this Mac.")
         } else if sawPeerPresence {
             reason = peerOnline
-                ? "被控端在线,但配对验证没有完成(网络太差?)。请重试。"
-                : "被控端不在线。请确认对方已打开「直控」、勾选『允许远程控制』，且远控码一致。"
+                ? String(localized: "The Host is online, but pairing didn’t complete (poor network?). Please try again.")
+                : String(localized: "The Host is offline. Make sure RemoteMac is open on it with “Allow remote control” turned on, and that the room code matches.")
         } else {
-            reason = "连不上中转。请检查网络，或中转地址配置(~/.zhikong/relay.conf)。"
+            reason = String(localized: "Can’t reach the relay. Check your network or the relay address (~/.remotemac/relay.conf).")
         }
         failConnect(reason)
     }
@@ -403,7 +409,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         conn.stop()
         feedbackTimer?.invalidate(); feedbackTimer = nil
         endConnecting()
-        setConnectStatus("已取消")
+        setConnectStatus(String(localized: "Cancelled"))
     }
 
     /// 连接失败:停连接、复位按钮、红字报错(留在小窗,不开会话窗)。
@@ -424,7 +430,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         hostPopup.isEnabled = !discoveredHosts.isEmpty
         connectTimeoutTimer?.invalidate(); connectTimeoutTimer = nil
         connectButton.isEnabled = true
-        connectButton.title = "连接"
+        connectButton.title = String(localized: "Connect")
     }
 
     /// 在远控码输入框里按回车 = 点连接。只在真实回车键时触发,故不会启动自动连(不像默认按钮 keyEquivalent)。
@@ -456,13 +462,12 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         if firstFrameReceived { sessionStatus.isHidden = true; return }
         sessionStatus.isHidden = false
         if peerOnline {
-            sessionStatus.stringValue = "被控端在线,正在接收画面…"
+            sessionStatus.stringValue = String(localized: "The Host is online, receiving picture…")
         } else {
-            sessionStatus.stringValue = """
-            被控端不在线。请在被控端那台 Mac:
-            打开「直控」→ 选『被控端』→ 勾选『允许远程控制』
-            (远控码:\(codeField.stringValue))
-            """
+            let code = codeField.stringValue
+            sessionStatus.stringValue = relayConfigBase != nil
+                ? String(localized: "The Host is offline. On the Host Mac, open RemoteMac → choose Host → turn on “Allow remote control”.\n(Room code: \(code))")
+                : String(localized: "The Host is offline. On the Host Mac, open RemoteMac → choose Host → turn on “Allow remote control”.")
         }
     }
 
@@ -471,11 +476,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         noVideoTimer?.invalidate()
         noVideoTimer = Timer.scheduledTimer(withTimeInterval: ClientController.noVideoTimeout, repeats: false) { [weak self] _ in
             guard let self, !self.firstFrameReceived, self.peerOnline else { return }
-            self.sessionStatus.stringValue = """
-            被控端在线,但收不到画面。请检查被控端:
-            ① 已授权『屏幕录制』(系统设置›隐私与安全性,授权后需重启「直控」)
-            ② 被控端「直控」运行正常(可在被控端切换一次『允许远程控制』)
-            """
+            self.sessionStatus.stringValue = String(localized: "The Host is online but no picture arrives. On the Host, check:\n① Screen Recording is granted (System Settings › Privacy & Security; restart RemoteMac after granting)\n② RemoteMac is running normally (try toggling “Allow remote control” once)")
         }
     }
 
@@ -491,7 +492,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     func windowWillClose(_ notification: Notification) {
         guard (notification.object as? NSWindow) === sessionWindow else { return }
         // 用退出会话前的状态给连接窗口一个有意义的提示(被控端是否在线),而非笼统的"已断开"。
-        let lastStatus = firstFrameReceived ? "" : (peerOnline ? "被控端在线但未收到画面(检查屏幕录制/口令)" : "被控端不在线")
+        let lastStatus = firstFrameReceived ? "" : (peerOnline ? String(localized: "The Host is online but no picture arrived (check Screen Recording / the pairing secret)") : String(localized: "The Host is offline"))
         teardownSession()
         setConnectStatus(lastStatus)
         connectWindow.makeKeyAndOrderFront(nil)
@@ -548,7 +549,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         peerLostTimer?.invalidate()
         peerLostTimer = Timer.scheduledTimer(withTimeInterval: ClientController.peerLostGrace, repeats: false) { [weak self] _ in
             guard let self, !self.peerOnline, self.sessionWindow.isVisible else { return }
-            self.leaveSession(reason: "被控端已离线（已退出或刷新了远控码），请重新连接")
+            self.leaveSession(reason: String(localized: "The Host went offline (it quit or refreshed its room code). Please connect again."))
         }
     }
 
@@ -610,16 +611,16 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
                 if present {
                     self.peerLostTimer?.invalidate(); self.peerLostTimer = nil
                     // 在线只代表对端在中转上;开会话窗要等认证成功(onSessionReady)。
-                    if self.connecting { self.setConnectStatus("被控端在线,正在验证配对口令…"); return }
+                    if self.connecting { self.setConnectStatus(String(localized: "The Host is online, verifying the pairing secret…")); return }
                     self.updateSessionOverlay()
                 } else {
                     if self.connecting {
-                        self.setConnectStatus("被控端暂未在线,等待对方开启…")
+                        self.setConnectStatus(String(localized: "The Host isn’t online yet, waiting for it…"))
                     } else if self.sessionWindow.isVisible {
                         self.firstFrameReceived = false
                         self.controlView.clear()           // 不残留冻结画面
                         self.sessionStatus.isHidden = false
-                        self.sessionStatus.stringValue = "被控端已断开…"
+                        self.sessionStatus.stringValue = String(localized: "The Host disconnected…")
                         self.startPeerLostTimer()
                     }
                 }
@@ -635,14 +636,14 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
                 if self.relayConfigBase == nil {
                     // 局域网:直连断开 = 被控端没了(无中转可重连)。
                     self.peerOnline = false
-                    if self.sessionWindow.isVisible { self.leaveSession(reason: "被控端已断开") }
+                    if self.sessionWindow.isVisible { self.leaveSession(reason: String(localized: "The Host disconnected")) }
                     // 局域网连接中找不到被控端不会触发本回调,由 connectTimedOut 兜底。
                 } else {
                     // 外网:我与中转的链路断了 → 中转 2s 自动重连;**不动 peerOnline**——
                     // 被控端在不在只由 presence 帧判定(链路断≠对端退出),重连后会重发 presence 校正。
                     if self.sessionWindow.isVisible {
                         self.sessionStatus.isHidden = false
-                        self.sessionStatus.stringValue = "连接中断,重连中…"
+                        self.sessionStatus.stringValue = String(localized: "Connection lost, reconnecting…")
                         self.startNoVideoTimer()
                     }
                 }
@@ -660,7 +661,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
                 // 解不出画面(中途加入还没等到关键帧 / 丢包失序)→ 主动要一个关键帧(已限频 0.5s),
                 // 画面恢复从"等关键帧间隔"变"下一帧"。
                 self.conn.requestKeyframe()
-                NSLog("[直控-Client] 重建 CMSampleBuffer 失败(pts=\(packet.pts), key=\(packet.isKeyframe)),已请求关键帧")
+                NSLog("[RemoteMac-Client] 重建 CMSampleBuffer 失败(pts=\(packet.pts), key=\(packet.isKeyframe)),已请求关键帧")
                 return
             }
             self.onMainIfCurrent {
@@ -680,7 +681,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         // 系统键盘 / 手势捕获(仅会话窗口聚焦时消费转发)。
         accessibilityTrusted = keyCapture.ensureAccessibility()
         if !accessibilityTrusted {
-            setConnectStatus("提示:键盘快捷键透传需在 系统设置›隐私›辅助功能 授权后重启")
+            setConnectStatus(String(localized: "Tip: to pass keyboard shortcuts through, grant Accessibility in System Settings › Privacy & Security, then restart"))
         }
         keyCapture.shouldCapture = { [weak self] in self?.isRemoteActive ?? false }
         keyCapture.onKey = { [weak self] event in self?.sendInput(event) }
@@ -699,23 +700,23 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         if PairingSecret.configured() != nil {
             secretFromConfig = true
             secretField.stringValue = ""
-            secretField.placeholderString = "已从配置读取"
+            secretField.placeholderString = String(localized: "Read from configuration")
             secretField.isEnabled = false
-            secretCaption.stringValue = "配对口令来自 ZHIKONG_SECRET / relay.conf"
+            secretCaption.stringValue = String(localized: "Pairing secret comes from REMOTEMAC_SECRET / relay.conf")
         } else {
             secretFromConfig = false
             secretField.stringValue = (try? PairingStore.load(.client)) ?? ""
         }
         if let relay = RelayConfig.load() {
-            NSLog("[直控] Client 外网模式 → 中转 %@:%d(端到端加密)", relay.host, Int(relay.port))
+            NSLog("[RemoteMac] Client 外网模式 → 中转 %@:%d(端到端加密)", relay.host, Int(relay.port))
             relayConfigBase = relay
-            captionLabel.stringValue = "输入被控端的远控码"
-            // 远控码是动态的(被控端窗口上显示):预填上次连过的;配置固定了码(ZHIKONG_ROOM)则用它。
-            let lastUsed = UserDefaults.standard.string(forKey: "zhikong.lastRoom") ?? ""
+            captionLabel.stringValue = String(localized: "Enter the Host’s room code")
+            // 远控码是动态的(被控端窗口上显示):预填上次连过的;配置固定了码(REMOTEMAC_ROOM)则用它。
+            let lastUsed = UserDefaults.standard.string(forKey: "remotemac.lastRoom") ?? ""
             codeField.stringValue = relay.room.isEmpty ? lastUsed : relay.room
         } else {
             relayConfigBase = nil
-            captionLabel.stringValue = "选择局域网里的被控端(加密连接)"
+            captionLabel.stringValue = String(localized: "Choose a Host on your network")
             codeField.isHidden = true
             codeField.isEnabled = false
             hostPopup.isHidden = false

@@ -15,14 +15,14 @@ final class SleepInhibitor {
         token = ProcessInfo.processInfo.beginActivity(
             options: [.idleSystemSleepDisabled, .idleDisplaySleepDisabled],
             reason: reason)
-        NSLog("[直控] 已阻止空闲休眠(远控常驻):%@", reason)
+        NSLog("[RemoteMac] 已阻止空闲休眠(远控常驻):%@", reason)
     }
 
     /// 恢复正常电源策略。
     func end() {
         if let token {
             ProcessInfo.processInfo.endActivity(token)
-            NSLog("[直控] 已恢复电源策略(解除防休眠)")
+            NSLog("[RemoteMac] 已恢复电源策略(解除防休眠)")
         }
         token = nil
     }

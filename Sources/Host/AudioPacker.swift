@@ -21,13 +21,13 @@ final class AudioPacker {
         guard sb.isValid,
               let fmtDesc = CMSampleBufferGetFormatDescription(sb),
               let asbdPtr = CMAudioFormatDescriptionGetStreamBasicDescription(fmtDesc) else {
-            NSLog("[直控][音频] pack 失败:无效样本/无格式描述")
+            NSLog("[RemoteMac][音频] pack 失败:无效样本/无格式描述")
             return []
         }
         let asbd = asbdPtr.pointee
         if !loggedFormat {
             loggedFormat = true
-            NSLog("[直控][音频] 首帧 ASBD: %.0fHz ch=%u bits=%u flags=0x%x codec=%@",
+            NSLog("[RemoteMac][音频] 首帧 ASBD: %.0fHz ch=%u bits=%u flags=0x%x codec=%@",
                   asbd.mSampleRate, asbd.mChannelsPerFrame, asbd.mBitsPerChannel, asbd.mFormatFlags,
                   useAAC ? "AAC" : "PCM")
         }
@@ -37,18 +37,18 @@ final class AudioPacker {
 
         let srcFormat = AVAudioFormat(cmAudioFormatDescription: fmtDesc)   // 非可失败初始化器
         guard let pcm = AVAudioPCMBuffer(pcmFormat: srcFormat, frameCapacity: AVAudioFrameCount(frames)) else {
-            NSLog("[直控][音频] pack 失败:AVAudioPCMBuffer 建立失败")
+            NSLog("[RemoteMac][音频] pack 失败:AVAudioPCMBuffer 建立失败")
             return []
         }
         pcm.frameLength = AVAudioFrameCount(frames)
         let status = CMSampleBufferCopyPCMDataIntoAudioBufferList(
             sb, at: 0, frameCount: Int32(frames), into: pcm.mutableAudioBufferList)
         guard status == noErr else {
-            NSLog("[直控][音频] pack 失败:拷 PCM status=%d", status)
+            NSLog("[RemoteMac][音频] pack 失败:拷 PCM status=%d", status)
             return []
         }
         guard srcFormat.commonFormat == .pcmFormatFloat32 else {
-            NSLog("[直控][音频] pack 失败:非 Float32(commonFormat=%ld),本帧丢弃", srcFormat.commonFormat.rawValue)
+            NSLog("[RemoteMac][音频] pack 失败:非 Float32(commonFormat=%ld),本帧丢弃", srcFormat.commonFormat.rawValue)
             return []
         }
 
@@ -80,12 +80,12 @@ final class AudioPacker {
         if buf.format.isInterleaved {
             let abl = buf.audioBufferList.pointee
             guard abl.mNumberBuffers >= 1, let mData = abl.mBuffers.mData else {
-                NSLog("[直控][音频] 交织帧无数据指针,丢弃"); return nil
+                NSLog("[RemoteMac][音频] 交织帧无数据指针,丢弃"); return nil
             }
             return Data(bytes: mData, count: min(byteCount, Int(abl.mBuffers.mDataByteSize)))
         } else {
             guard let chans = buf.floatChannelData else {
-                NSLog("[直控][音频] 非交织但无 floatChannelData,丢弃"); return nil
+                NSLog("[RemoteMac][音频] 非交织但无 floatChannelData,丢弃"); return nil
             }
             var out = Data(count: byteCount)
             out.withUnsafeMutableBytes { raw in

@@ -8,7 +8,7 @@ import Foundation
 /// 半包(不足一帧)留在缓冲里等后续字节补齐。空载荷(length==0)是合法帧。
 ///
 /// **长度上限(防内存耗尽)**:长度前缀在加密信道**外**、是明文——恶意/故障的对端或中转
-/// 可宣告一个 4GB 的帧长,让接收端无限囤积字节。超过 `maxFrameLength`(与 zkrelay.py 的
+/// 可宣告一个 4GB 的帧长,让接收端无限囤积字节。超过 `maxFrameLength`(与 remotemac-relay.py 的
 /// MAX_FRAME 一致)即置 `poisoned` 并清空缓冲;流已不可信(无法重新对齐帧边界),
 /// 调用方应断开连接重连(重连会换新 framer)。
 struct StreamFramer {

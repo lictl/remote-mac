@@ -1,5 +1,5 @@
 import XCTest
-@testable import ZhiKong
+@testable import RemoteMac
 
 final class VideoPacerTests: XCTestCase {
     private var clock: TimeInterval = 100

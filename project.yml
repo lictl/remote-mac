@@ -1,21 +1,37 @@
-name: ZhiKong
+name: RemoteMac
 options:
-  bundleIdPrefix: com.zhikong
+  bundleIdPrefix: icu.lucas
   deploymentTarget:
     macOS: "14.0"
   createIntermediateGroups: true
+  # 多语言:英文为开发语言,简体中文为完整翻译(String Catalog:Sources/App/*.xcstrings)。
+  developmentLanguage: en
 settings:
   base:
     SWIFT_VERSION: "5.0"
     MACOSX_DEPLOYMENT_TARGET: "14.0"
+    # 签名:Developer ID(直接分发 + 公证,不走 Mac App Store)。团队 = 证书 OU。
+    # 没有该证书的机器(CI 测试、贡献者)在命令行覆盖为 ad-hoc:CODE_SIGN_IDENTITY="-" DEVELOPMENT_TEAM=""。
     CODE_SIGN_STYLE: Manual
-    CODE_SIGN_IDENTITY: "ZhiKong Dev"
+    CODE_SIGN_IDENTITY: "Developer ID Application"
+    DEVELOPMENT_TEAM: 792V9HMJW3
     CODE_SIGN_INJECT_BASE_ENTITLEMENTS: "NO"
     PRODUCT_NAME: "$(TARGET_NAME)"
     GENERATE_INFOPLIST_FILE: "YES"
+    # 构建时从 String(localized:) 提取字符串并与 String Catalog 同步(漏翻会在 Xcode 里显示为待翻译)。
+    SWIFT_EMIT_LOC_STRINGS: "YES"
+    LOCALIZATION_PREFERS_STRING_CATALOGS: "YES"
+    # 版本号:发布流水线按 tag(v1.2.3)覆盖 MARKETING_VERSION,按 run number 覆盖 CURRENT_PROJECT_VERSION。
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+  configs:
+    # 公证要求:hardened runtime + 安全时间戳。只在 Release 开(Debug 要能挂调试器、注入单元测试)。
+    Release:
+      ENABLE_HARDENED_RUNTIME: "YES"
+      OTHER_CODE_SIGN_FLAGS: "--timestamp"
 targets:
   # 单 app:启动选角色(控制端/被控端),两端合一。
-  ZhiKong:
+  RemoteMac:
     type: application
     platform: macOS
     sources:
@@ -25,28 +41,30 @@ targets:
       - path: Sources/Client
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.zhikong.app
+        PRODUCT_BUNDLE_IDENTIFIER: icu.lucas.RemoteMac
         GENERATE_INFOPLIST_FILE: "NO"
         INFOPLIST_FILE: Sources/App/Info.plist
     entitlements:
-      path: Sources/App/ZhiKong.entitlements
+      path: Sources/App/RemoteMac.entitlements
       properties:
         com.apple.security.app-sandbox: false
-  ZhiKongTests:
+        # hardened runtime 下发 Apple Events 需此项(经 System Events 切桌面 / 调度中心)。
+        com.apple.security.automation.apple-events: true
+  RemoteMacTests:
     type: bundle.unit-test
     platform: macOS
     sources:
       - path: Tests
     dependencies:
-      - target: ZhiKong
+      - target: RemoteMac
 schemes:
-  ZhiKong:
+  RemoteMac:
     build:
       targets:
-        ZhiKong: all
-        ZhiKongTests: [test]
+        RemoteMac: all
+        RemoteMacTests: [test]
     run:
       config: Debug
     test:
       config: Debug
-      targets: [ZhiKongTests]
+      targets: [RemoteMacTests]

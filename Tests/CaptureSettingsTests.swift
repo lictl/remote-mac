@@ -1,7 +1,7 @@
 import XCTest
 import CoreMedia
 import CoreVideo
-@testable import ZhiKong
+@testable import RemoteMac
 
 final class CaptureSettingsTests: XCTestCase {
     func test_buildsConfigurationWithGivenSizeAndFps() {

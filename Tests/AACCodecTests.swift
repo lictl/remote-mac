@@ -1,6 +1,6 @@
 import XCTest
 import AVFoundation
-@testable import ZhiKong
+@testable import RemoteMac
 
 final class AACCodecTests: XCTestCase {
     private func sineBuffer(_ format: AVAudioFormat, frames: Int, freq: Double, phase: inout Double) -> AVAudioPCMBuffer {

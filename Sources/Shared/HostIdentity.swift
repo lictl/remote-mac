@@ -6,7 +6,7 @@ import Network
 /// 被控端用 **Mac 的电脑名** 广播 Bonjour 服务(控制端列表里一眼认出是哪台;控制端按这个名字记口令)。
 /// TXT 记录另带稳定 ID 与协议版本,供日后使用(当前控制端不依赖它:NWBrowser 的 TXT 浏览不可靠)。
 enum LANService {
-    static let type = "_zhikong._tcp"
+    static let type = "_remotemac._tcp"
     static let idKey = "id"
     static let versionKey = "v"
     static let protocolVersion = "2"
@@ -17,7 +17,7 @@ enum LANService {
 }
 
 enum HostIdentity {
-    private static let idDefaultsKey = "zhikong.hostID"
+    private static let idDefaultsKey = "remotemac.hostID"
 
     /// 本机作为被控端的稳定 ID(UUID,首次读取时生成并保存)。
     static var id: String {

@@ -32,15 +32,16 @@ jobs:
       - name: Generate Xcode project
         run: xcodegen generate
 
-      # The .xcodeproj is gitignored and generated above. Signing identity
-      # "ZhiKong Dev" only exists on the author's machine, so CI signs ad-hoc
-      # ("-"), which is enough to launch the app test host and run unit tests.
+      # The .xcodeproj is gitignored and generated above. The Developer ID
+      # identity in project.yml isn't available here, so CI signs ad-hoc ("-"),
+      # which is enough to launch the app test host and run unit tests.
+      # Signed + notarized builds come from release.yml.
       - name: Build & run unit tests
         run: |
           set -o pipefail
           xcodebuild test \
-            -project ZhiKong.xcodeproj \
-            -scheme ZhiKong \
+            -project RemoteMac.xcodeproj \
+            -scheme RemoteMac \
             -configuration Debug \
             -destination 'platform=macOS' \
             CODE_SIGN_IDENTITY="-" \

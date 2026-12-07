@@ -56,13 +56,13 @@ final class HostStatusBar: NSObject, NSMenuDelegate {
         let symbol: String
         let tip: String
         if !s.permissionsReady {
-            symbol = "display.trianglebadge.exclamationmark"; tip = "直控 · 被控端权限未完成"
+            symbol = "display.trianglebadge.exclamationmark"; tip = String(localized: "RemoteMac · Host permissions incomplete")
         } else if !s.serving {
-            symbol = "pause.rectangle"; tip = "直控 · 已暂停远程控制"
+            symbol = "pause.rectangle"; tip = String(localized: "RemoteMac · Remote control paused")
         } else if s.connected {
-            symbol = "rectangle.inset.filled.and.person.filled"; tip = "直控 · 控制端已连接"
+            symbol = "rectangle.inset.filled.and.person.filled"; tip = String(localized: "RemoteMac · Controller connected")
         } else {
-            symbol = "display"; tip = "直控 · 等待连接"
+            symbol = "display"; tip = String(localized: "RemoteMac · Waiting for a connection")
         }
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: tip)
             ?? NSImage(systemSymbolName: "display", accessibilityDescription: tip)
@@ -80,38 +80,38 @@ final class HostStatusBar: NSObject, NSMenuDelegate {
 
         if let notice = s.notice { addInfo(notice) }
         if !s.permissionsReady {
-            add("⚠️ 权限未完成 — 点此设置…", actions.showPermissions)
+            add(String(localized: "⚠️ Permissions incomplete — click to set up…"), actions.showPermissions)
             menu.addItem(.separator())
         }
 
         let status: String
-        if !s.serving { status = "⊘ 远程控制已暂停" }
-        else if s.connected { status = "● 控制端已连接" }
-        else { status = "○ 等待控制端连接" }
+        if !s.serving { status = String(localized: "⊘ Remote control paused") }
+        else if s.connected { status = String(localized: "● Controller connected") }
+        else { status = String(localized: "○ Waiting for a Controller") }
         addInfo(status)
 
         if let code = s.roomCode {
-            add("远控码  \(code)", actions.copyRoomCode, tip: "点击复制")
+            add(String(localized: "Room code  \(code)"), actions.copyRoomCode, tip: String(localized: "Click to copy"))
         } else {
-            addInfo("局域网 · \(HostIdentity.displayName)")
+            addInfo(String(localized: "Local network · \(HostIdentity.displayName)"))
         }
-        if s.canCopySecret { add("复制配对口令", actions.copySecret) }
+        if s.canCopySecret { add(String(localized: "Copy pairing secret"), actions.copySecret) }
 
         menu.addItem(.separator())
-        add("允许远程控制", actions.toggleServing, checked: s.serving)
-        if s.roomCode != nil { add("刷新远控码", actions.refreshRoomCode) }
-        if s.canCopySecret { add("重新生成配对口令…", actions.regenerateSecret) }
+        add(String(localized: "Allow remote control"), actions.toggleServing, checked: s.serving)
+        if s.roomCode != nil { add(String(localized: "Refresh room code"), actions.refreshRoomCode) }
+        if s.canCopySecret { add(String(localized: "Regenerate pairing secret…"), actions.regenerateSecret) }
 
         menu.addItem(.separator())
-        add("权限设置…", actions.showPermissions)
-        let login = add(s.launchAtLogin == .needsApproval ? "登录时启动(待在系统设置中批准)" : "登录时启动",
+        add(String(localized: "Permissions…"), actions.showPermissions)
+        let login = add(s.launchAtLogin == .needsApproval ? String(localized: "Launch at login (needs approval in System Settings)") : String(localized: "Launch at login"),
                         actions.toggleLaunchAtLogin, checked: s.launchAtLogin != .disabled)
         login.state = s.launchAtLogin == .enabled ? .on : (s.launchAtLogin == .needsApproval ? .mixed : .off)
-        add("显示被控端窗口", actions.showWindow)
+        add(String(localized: "Show Host window"), actions.showWindow)
 
         menu.addItem(.separator())
-        add("切换为控制端…", actions.switchRole)
-        add("退出直控", actions.quit, key: "q")
+        add(String(localized: "Switch to Controller…"), actions.switchRole)
+        add(String(localized: "Quit RemoteMac"), actions.quit, key: "q")
     }
 
     private func addInfo(_ title: String) {

@@ -41,7 +41,7 @@ struct PairingKeys {
 
     init(secret: String) {
         let ikm = SymmetricKey(data: Data(PairingSecret.canonical(secret).utf8))
-        let master = HKDF<SHA256>.deriveKey(inputKeyMaterial: ikm, salt: Data("zhikong-v2".utf8),
+        let master = HKDF<SHA256>.deriveKey(inputKeyMaterial: ikm, salt: Data("remotemac-v2".utf8),
                                             info: Data("master".utf8), outputByteCount: 32)
         self.master = master
         self.authKey = HKDF<SHA256>.deriveKey(inputKeyMaterial: master, salt: Data(),
