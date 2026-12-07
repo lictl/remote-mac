@@ -89,54 +89,85 @@ final class HostController: NSObject {
         let v = _forceKeyframeNext; _forceKeyframeNext = false; return v
     }
 
-    // MARK: - 捕获自愈
+    // MARK: - 按需录屏 + 捕获自愈
+    //
+    // **只在有已认证的控制端时录屏**:没人看时不开 ScreenCaptureKit,菜单栏的"正在录屏"指示也就不会常亮。
+    // 控制端连上 → 立即启动捕获(首帧强制关键帧);断开 → 宽限 `captureIdleGrace` 秒后停止
+    // (宽限内重连/重新握手不必反复开关录屏)。
+    //
+    // 状态机保证**同一时刻至多一个启动在途**:SCStream 启动是异步的,若在途时又发起一次,
+    // 两次完成回调会互相覆盖引擎里的 stream 引用,泄漏出一条停不掉的录屏流(指示灯常亮)。
+    // 运行中死掉(显示器深睡、登出、SCK 故障)走 onError → 仍需要时按退避自动重启。
 
+    private enum CaptureState { case idle, starting, running }
+    private var captureState = CaptureState.idle
+    /// 是否需要录屏(= 有控制端,或处于断开后的宽限期内)。主线程读写。
+    private var captureWanted = false
+    private var captureStopWork: DispatchWorkItem?
+    private static let captureIdleGrace: TimeInterval = 5
     /// 捕获重启的指数退避(秒)。成功后复位;上限 30s。
     private var captureBackoff: TimeInterval = 1
-    /// 代号:stop()/切角色时 +1,使所有挂起的重启/迟到的启动结果失效(不再重启已停的捕获)。
-    private var captureGeneration = 0
 
-    /// 启动(或恢复)捕获;失败按退避自动重试。SCStream 运行中死掉(显示器深睡、登出、SCK 故障)
-    /// 走 onError → 同一条恢复路径。被控端"人在外面连不上只能干瞪眼"的最大单点,必须自愈。
-    /// 回调由引擎保证在主线程,与本控制器其余状态同线程。
-    private func startCaptureWithRetry() {
-        let gen = captureGeneration
-        // 未授权屏幕录制时不去碰 ScreenCaptureKit(否则每次重试都可能触发系统弹窗);
-        // 授权在权限引导里完成,通常要重启进程才生效——这里低频复查即可。
-        guard HostPermission.screenRecording.status == .granted else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-                guard let self, gen == self.captureGeneration else { return }
-                self.startCaptureWithRetry()
+    /// 由 refreshStatus 在"有/无控制端"变化时调用(主线程)。
+    private func updateCaptureDemand(active: Bool) {
+        if active {
+            captureStopWork?.cancel(); captureStopWork = nil
+            guard !captureWanted else { return }
+            captureWanted = true
+            captureBackoff = 1
+            startCaptureIfNeeded()
+        } else if captureWanted, captureStopWork == nil {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.captureStopWork = nil
+                self.captureWanted = false
+                self.stopCaptureIfRunning()
+                NSLog("[直控] 无控制端,已停止屏幕录制")
             }
-            return
-        }
-        capture.start { [weak self] error in
-            guard let self else { return }
-            // stop()/切角色已发生 → 迟到的成功要立即拆掉,不能留下幽灵流;迟到的失败直接忽略。
-            guard gen == self.captureGeneration else {
-                if error == nil { self.capture.stop() }
-                return
-            }
-            if let error {
-                NSLog("[直控] 启动捕获失败(可能需授权屏幕录制),稍后重试: \(error)")
-                self.scheduleCaptureRestart()
-            } else {
-                self.captureBackoff = 1
-                self.setForceKeyframeNext()   // 恢复后第一帧就是关键帧,Client 立即续上画面
-                NSLog("[直控] 捕获已启动/恢复")
-            }
+            captureStopWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.captureIdleGrace, execute: work)
         }
     }
 
-    /// 按当前退避调度一次重启(主线程调)。
+    private func startCaptureIfNeeded() {
+        guard captureWanted, captureState == .idle else { return }
+        // 未授权屏幕录制时不去碰 ScreenCaptureKit(否则每次重试都可能触发系统弹窗);
+        // 授权在权限引导里完成,通常要重启进程才生效——这里低频复查即可。
+        guard HostPermission.screenRecording.status == .granted else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in self?.startCaptureIfNeeded() }
+            return
+        }
+        captureState = .starting
+        capture.start { [weak self] error in
+            guard let self else { return }
+            if let error {
+                self.captureState = .idle
+                NSLog("[直控] 启动捕获失败,稍后重试: \(error)")
+                self.scheduleCaptureRestart()
+                return
+            }
+            self.captureState = .running
+            // 启动在途期间控制端已走(宽限也过了)→ 立即拆掉,不留幽灵录屏。
+            guard self.captureWanted else { self.stopCaptureIfRunning(); return }
+            self.captureBackoff = 1
+            self.setForceKeyframeNext()   // 第一帧就是关键帧,控制端立即出画面
+            NSLog("[直控] 屏幕录制已启动")
+        }
+    }
+
+    /// 停止正在运行的捕获。启动在途时不动:其完成回调会看到 captureWanted=false 并自行拆掉。
+    private func stopCaptureIfRunning() {
+        guard captureState == .running else { return }
+        capture.stop()
+        captureState = .idle
+    }
+
+    /// 按当前退避调度一次重启(主线程调);届时仍需要才真的启动。
     private func scheduleCaptureRestart() {
-        let gen = captureGeneration
+        guard captureWanted else { return }
         let delay = captureBackoff
         captureBackoff = min(captureBackoff * 2, 30)
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self, gen == self.captureGeneration else { return }
-            self.startCaptureWithRetry()
-        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.startCaptureIfNeeded() }
     }
 
     /// 启动被控端(由顶层 AppDelegate 调用)。
@@ -342,9 +373,10 @@ final class HostController: NSObject {
         capture.onError = { [weak self] error in
             NSLog("[直控] 捕获中断,将自动恢复: \(error)")
             DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
+                guard let self, self.captureState == .running else { return }
                 self.capture.stop()
-                self.scheduleCaptureRestart()
+                self.captureState = .idle
+                self.scheduleCaptureRestart()   // 仍有控制端才会重启
             }
         }
 
@@ -365,7 +397,7 @@ final class HostController: NSObject {
             }
         }
 
-        startCaptureWithRetry()
+        // 不在这里启动录屏:等控制端连上(refreshStatus → updateCaptureDemand)。
 
         installStatusBar()
         permissionGuide.onDone = { [weak self] launchAtLogin in
@@ -450,8 +482,9 @@ final class HostController: NSObject {
         statusBar?.remove(); statusBar = nil
         permissionGuide.close()
         permissionWatch?.invalidate(); permissionWatch = nil
-        captureGeneration += 1   // 使挂起的捕获重启/迟到的启动结果全部失效
-        capture.stop()
+        captureStopWork?.cancel(); captureStopWork = nil
+        captureWanted = false    // 挂起的重启/迟到的启动结果看到它即放弃
+        stopCaptureIfRunning()
         encoder.stop()
         server.stop(waitUntilDone: true)   // 等会话结束回调跑完(释放被控端上按住的键)再返回
         clipboardSync.stop()
@@ -663,6 +696,7 @@ final class HostController: NSObject {
     private func refreshStatus() {
         // 同步「对端在场」镜像给捕获/编码线程(所有 serving/clientConnected 变化都经过这里)。
         setPeerActive(serving && clientConnected)
+        updateCaptureDemand(active: serving && clientConnected)
         statusBar?.refreshIcon()
         if serving && !HostPermission.requiredGranted {
             statusLabel.stringValue = "⚠️ 权限未完成 — 点右上角「权限设置…」"

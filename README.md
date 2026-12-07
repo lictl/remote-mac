@@ -58,6 +58,9 @@ VideoToolbox (HEVC), and Network.framework — no third-party SDKs.
 - **Fast recovery** — the client requests an instant keyframe when it can't decode (mid-stream
   join, loss); the Host forces one for new viewers; capture auto-restarts with backoff if
   ScreenCaptureKit dies (display deep-sleep, logout), so the resident Host heals itself.
+- **Screen recorded only while a Controller is connected**: capture starts when a Controller
+  authenticates and stops 5 s after it leaves, so macOS's screen-recording indicator is off
+  while the Host is idle.
 - **Always-on Host in the menu bar** — the Host role is remembered and can launch at login.
   It runs as a menu bar app (no Dock icon) showing status, room code, copy pairing secret,
   pause/resume, refresh code, permissions and quit.
