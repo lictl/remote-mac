@@ -21,11 +21,23 @@ RemoteMac is a fork of [ZhiKong (直控)](https://github.com/gityuantao/zhikong)
 
 ## Install
 
-1. Download `RemoteMac-x.y.z.zip` from [Releases](https://github.com/lictl/remote-mac/releases).
+1. Download `remote-mac-x.y.z.dmg` from [Releases](https://github.com/lictl/remote-mac/releases).
    Builds are signed and notarized by Apple, so they open without security warnings.
-2. Unzip it and move `RemoteMac.app` to **Applications** on both Macs.
+2. Open it and drag `RemoteMac.app` to **Applications** on both Macs.
 
 Requires macOS 14 (Sonoma) or later.
+
+### Updates
+
+RemoteMac checks GitHub Releases for a new version once a day. You can also check yourself:
+choose **Check for Updates…** in the RemoteMac menu, or in the Host's menu-bar menu. When an
+update is available, RemoteMac asks first. Choose **Install and Relaunch** to update now,
+**Later** to be asked again next time, or **Skip This Version** to stop the daily reminder for
+that version. While RemoteMac updates, it quits and reopens, and a Host stops sharing its
+screen until it is back. A Host reopens to the menu bar as before.
+
+RemoteMac installs an update only if it is signed by the same Developer ID as the copy you
+have. If RemoteMac is in a folder you can't write to, macOS may ask for your password.
 
 ## Quick start
 

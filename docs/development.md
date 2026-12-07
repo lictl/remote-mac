@@ -154,10 +154,30 @@ git tag v1.2.3 && git push origin v1.2.3
 
 The workflow runs the tests, imports the certificate into a temporary keychain, builds a
 universal Release, signs it with Developer ID (hardened runtime, secure timestamp), notarizes
-and staples it, verifies it with Gatekeeper, and publishes `RemoteMac-1.2.3.zip` plus a SHA-256
-checksum as a GitHub Release. A tag with a suffix (`v1.2.3-beta.1`) becomes a pre-release.
-To build and notarize without publishing, run the workflow manually (**Actions › Release ›
-Run workflow**) with a version number; the zip is attached to the run as an artifact.
+and staples it, packs it into a DMG, which it also signs, notarizes and staples. It then
+publishes `remote-mac-1.2.3.dmg` plus a SHA-256 checksum as a GitHub Release. A tag with a
+suffix (`v1.2.3-beta.1`) becomes a pre-release. To build and notarize without publishing, run
+the workflow manually (**Actions › Release › Run workflow**) with a version number; the DMG is
+attached to the run as an artifact.
+
+### In-app updates
+
+`UpdateController` uses [AppUpdater](https://github.com/mxcl/AppUpdater) (pinned in
+`project.yml`) to read this repository's GitHub Releases. Builds from the Release configuration
+check at launch and then once a day. Debug builds don't check automatically, but the
+**Check for Updates…** menu item works in every build. The release layout is the contract, so
+keep it when you change `release.sh` or `release.yml`:
+
+- The asset is named `<repository name>-<version>.dmg`, so `remote-mac-1.2.3.dmg` (set by
+  `ASSET_PREFIX` in `release.sh`). AppUpdater ignores ZIPs and other names.
+- The DMG's top level holds exactly one app, `RemoteMac.app`. The `Applications` link is fine.
+- The tag's version must be newer than the installed `CFBundleShortVersionString`. AppUpdater
+  skips pre-releases and drafts.
+- The new app must have the same Developer ID team, signing identifier and bundle ID as the
+  installed one. That's why an ad-hoc Debug build can check for updates but can't install them.
+
+AppUpdater can also require GitHub build-provenance attestations. That check needs every release
+built from one fixed ref, but releases here come from tag pushes, so it is off.
 
 The same pipeline runs locally:
 

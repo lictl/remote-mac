@@ -28,6 +28,7 @@ final class HostStatusBar: NSObject, NSMenuDelegate {
         var toggleLaunchAtLogin: () -> Void
         var showWindow: () -> Void
         var switchRole: () -> Void
+        var checkForUpdates: () -> Void
         var quit: () -> Void
     }
 
@@ -108,6 +109,7 @@ final class HostStatusBar: NSObject, NSMenuDelegate {
                         actions.toggleLaunchAtLogin, checked: s.launchAtLogin != .disabled)
         login.state = s.launchAtLogin == .enabled ? .on : (s.launchAtLogin == .needsApproval ? .mixed : .off)
         add(String(localized: "Show Host window"), actions.showWindow)
+        add(String(localized: "Check for Updates…"), actions.checkForUpdates)
 
         menu.addItem(.separator())
         add(String(localized: "Switch to Controller…"), actions.switchRole)

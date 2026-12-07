@@ -6,12 +6,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var roleWindow: NSWindow!
     private var host: HostController?
     private var client: ClientController?
+    /// 正在替换 app(自动更新):角色已停,别因「最后一个窗口关了」而退出,等 AppUpdater 自己结束进程。
+    private var installingUpdate = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // 角色来源:env(REMOTEMAC_ROLE=host/client)> 记住的被控端角色 > 角色选择窗。
         // 记住的被控端 = 常驻服务:开机自启、系统「退出并重新打开」后都静默回到菜单栏服务状态。
         // 单元测试以本 app 为宿主:不启动任何角色(否则记住的被控端会在跑测试时真的开服务、挂菜单栏)。
         if AppDelegate.isRunningUnitTests { return }
+        startLaunchRole()
+
+        let updates = UpdateController.shared
+        updates.quiesce = { [weak self] in self?.quiesceForUpdate() }
+        updates.resume = { [weak self] in self?.resumeAfterFailedUpdate() }
+        updates.startAutomaticChecks()
+    }
+
+    private func startLaunchRole() {
         switch AppDelegate.launchRole {
         case .host:   startHost(showWindow: false)
         case .client: startClient()
@@ -105,6 +116,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         showRolePicker()
     }
 
+    // MARK: - 自动更新
+
+    /// 替换 app 前:停掉当前角色(断开会话、停止推流),收起角色选择窗。
+    /// 被控端角色仍记着,新版本启动后会直接回到菜单栏服务状态。
+    private func quiesceForUpdate() {
+        installingUpdate = true
+        host?.stop(); host = nil
+        client?.stop(); client = nil
+        roleWindow?.orderOut(nil)
+    }
+
+    /// 安装失败、旧 app 仍在运行:按启动时的规则重新进入角色。
+    private func resumeAfterFailedUpdate() {
+        installingUpdate = false
+        startLaunchRole()
+    }
+
     // MARK: - 生命周期(按所选角色分派)
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -114,6 +142,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         // 被控端常驻(关窗不退,仍在后台推流);控制端非常驻(关连接窗=退);未选角色时关掉即退。
+        if installingUpdate { return false }
         if let host { return !host.staysResidentOnWindowClose }
         if let client { return !client.staysResidentOnWindowClose }
         return true

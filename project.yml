@@ -6,6 +6,12 @@ options:
   createIntermediateGroups: true
   # 多语言:英文为开发语言,简体中文为完整翻译(String Catalog:Sources/App/*.xcstrings)。
   developmentLanguage: en
+packages:
+  # 自动更新:从 GitHub Releases 检查、校验 Developer ID 签名、替换并重启(Sources/App/UpdateController.swift)。
+  # 钉死版本:.xcodeproj(含 Package.resolved)不入库,发布构建要可复现。
+  AppUpdater:
+    url: https://github.com/mxcl/AppUpdater
+    exactVersion: 4.2.2
 settings:
   base:
     SWIFT_VERSION: "5.0"
@@ -44,6 +50,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: icu.lucas.RemoteMac
         GENERATE_INFOPLIST_FILE: "NO"
         INFOPLIST_FILE: Sources/App/Info.plist
+    dependencies:
+      - package: AppUpdater
     entitlements:
       path: Sources/App/RemoteMac.entitlements
       properties:

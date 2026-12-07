@@ -478,6 +478,7 @@ final class HostController: NSObject {
                 },
                 showWindow: { [weak self] in self?.showWindow() },
                 switchRole: { [weak self] in self?.switchRoleTapped() },
+                checkForUpdates: { MainActor.assumeIsolated { UpdateController.shared.checkForUpdates(nil) } },
                 quit: { [weak self] in self?.confirmQuit() }))
     }
 
