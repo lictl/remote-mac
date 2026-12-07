@@ -510,7 +510,27 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     }
 
     /// 统一清理会话相关连接/计时/播放与状态(回到干净的"未连接")。
+    /// 本次会话是否已按画面比例调整过窗口(每次会话只调一次,之后尊重用户手动缩放)。
+    private var windowSizedToVideo = false
+
+    /// 首帧到达后把会话窗调成画面的宽高比(最大占当前屏幕可见区域的 85%),避免等比适配时出现大黑边。
+    private func sizeWindowToVideoIfNeeded() {
+        guard !windowSizedToVideo, !RemoteControlView.fillHeightMode,
+              controlView.videoSize.width > 0, controlView.videoSize.height > 0,
+              let screen = sessionWindow.screen ?? NSScreen.main else { return }
+        windowSizedToVideo = true
+        let area = screen.visibleFrame
+        let video = controlView.videoSize
+        let maxContent = sessionWindow.contentRect(forFrameRect: area).size
+        let scale = min(maxContent.width * 0.85 / video.width, maxContent.height * 0.85 / video.height, 1)
+        let content = NSSize(width: (video.width * scale).rounded(), height: (video.height * scale).rounded())
+        var frame = sessionWindow.frameRect(forContentRect: NSRect(origin: .zero, size: content))
+        frame.origin = NSPoint(x: area.midX - frame.width / 2, y: area.midY - frame.height / 2)
+        sessionWindow.setFrame(frame, display: true, animate: false)
+    }
+
     private func teardownSession() {
+        windowSizedToVideo = false
         releaseHeldInput()   // 先补发抬起(链路还在时尽量送达;被控端会话结束时也会自行释放)
         conn.stop()
         feedbackTimer?.invalidate(); feedbackTimer = nil
@@ -647,6 +667,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
                 self.onFirstVideoFrame()        // 标记已出画面 + 隐藏浮层
                 self.openSession()              // 幂等:连接中收到首帧 = 正向信号 → 开窗;已在会话则 no-op
                 self.controlView.enqueue(sample)
+                self.sizeWindowToVideoIfNeeded()
             }
         }
     }

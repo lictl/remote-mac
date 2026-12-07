@@ -4,10 +4,11 @@ import Carbon.HIToolbox // kVK_* 修饰键虚拟键码
 /// 远控视图:在 `PreviewView`(渲染远端画面)基础上捕获本地鼠标/键盘,
 /// 归一化坐标后经 `onInput` 抛出 `InputEvent`,由上层经反向通道发给 Host 注入。
 ///
-/// ## 显示模式:填满高度 + 超宽横向平移(`fillHeight = true`)
-/// 远端常是超宽/大屏,letterbox 会上下留黑边浪费高度。这里让画面**高度填满窗口**;若因此宽度超出窗口,
-/// 内容向两侧溢出(被 `layer.masksToBounds` 裁掉),**鼠标移到左右边缘即自动横向平移**查看溢出部分。
-/// 内容矩形(画到哪)与点击归一化(点到哪)都走 `ContentLayout` 同一套几何 → 平移后点击不错位。
+/// ## 显示模式:默认**等比适配窗口**(letterbox,`fillHeight = false`)
+/// 画面等比缩放到完整放进窗口(宽或高超出都缩,比例不变,空余处黑边);整个远端屏幕始终可见、无需平移。
+/// 会话窗首帧时按画面比例调整窗口尺寸(ClientController),黑边通常很小。
+/// `ZHIKONG_FILL_HEIGHT=1` 切回旧模式:高度填满窗口,超宽部分溢出两侧,鼠标移到左右边缘自动横向平移。
+/// 内容矩形(画到哪)与点击归一化(点到哪)都走 `ContentLayout` 同一套几何 → 缩放/平移后点击不错位。
 ///
 /// ## 坐标归一化(letterbox/平移校正 + y 翻转)
 /// 视图为 AppKit 默认左下原点。`ContentLayout.normalize` 把视图点映射到内容区 [0,1]²,
@@ -36,13 +37,16 @@ final class RemoteControlView: PreviewView {
     private var cursorLayer: CALayer?
     private var localCursorHidden = false
 
+    /// 旧的"填满高度 + 边缘平移"模式(`ZHIKONG_FILL_HEIGHT=1`);默认等比适配窗口。
+    static let fillHeightMode = ProcessInfo.processInfo.environment["ZHIKONG_FILL_HEIGHT"] == "1"
+
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        fillHeight = true
+        fillHeight = Self.fillHeightMode
     }
     required init?(coder: NSCoder) {
         super.init(coder: coder)
-        fillHeight = true
+        fillHeight = Self.fillHeightMode
     }
 
     // MARK: - 第一响应者 / 追踪区

@@ -187,6 +187,7 @@ setups); it must be identical on both Macs and long and random.
 | `ZHIKONG_WAN_BITRATE` / `..._MAXDIM` / `..._KEYFRAME` / `..._BITRATE_MAX` | encoder tuning for WAN |
 | `ZHIKONG_AUDIO_PCM` | `1` — disable AAC, send uncompressed audio |
 | `ZHIKONG_SCROLL_SCALE` | scroll speed multiplier on the Host (default `1` = same feel as the Controller's trackpad) |
+| `ZHIKONG_FILL_HEIGHT` | `1` (Controller) — fill the window height and pan at the left/right edges instead of fitting the whole screen in the window |
 | `ZHIKONG_SMOOTH` | `1` (Controller) — use the 25–160 ms jitter buffer instead of display-on-decode (smoother video, more latency) |
 
 Precedence: env vars > `~/.zhikong/relay.conf` > LAN default.
