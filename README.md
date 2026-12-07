@@ -15,7 +15,7 @@ VideoToolbox (HEVC), and Network.framework — no third-party SDKs.
 
 > Single app, two roles: the **Controller** drives, the **Host** shares its screen and accepts
 > input. Available in English and Simplified Chinese (follows the system language).
-> Formerly *直控 (ZhiKong)*.
+> Forked from [gityuantao/zhikong](https://github.com/gityuantao/zhikong) (*直控 / ZhiKong*).
 
 **Download:** grab the notarized `RemoteMac-x.y.z.zip` from
 [Releases](https://github.com/lictl/remote-mac/releases), unzip, and move `RemoteMac.app` to
@@ -300,13 +300,15 @@ TEST_RUNNER_REMOTEMAC_NET_TESTS=1 TEST_RUNNER_REMOTEMAC_RELAY_SCRIPT=$PWD/server
 
 ## License
 
-[MIT](LICENSE) © 2026 White.
+[MIT](LICENSE) © 2026 Lucas.
+
+Based on [ZhiKong](https://github.com/gityuantao/zhikong) by White, also MIT-licensed.
 
 ---
 
 ## 中文简介
 
-**RemoteMac**(原名「直控」)是一个原生 macOS 远程桌面 app,界面支持简体中文与英文(跟随系统语言):用一台 Mac 远程控制另一台,局域网与外网都可用,端到端加密。
+**RemoteMac**(源自 [直控 / ZhiKong](https://github.com/gityuantao/zhikong))是一个原生 macOS 远程桌面 app,界面支持简体中文与英文(跟随系统语言):用一台 Mac 远程控制另一台,局域网与外网都可用,端到端加密。
 全程自研(ScreenCaptureKit 采集 + VideoToolbox HEVC 硬编 + Network.framework 传输),不依赖任何第三方 SDK。
 
 单 app、启动选角色:**控制端**操控、**被控端**共享屏幕并接受输入。局域网零配置(Bonjour 自动发现);
