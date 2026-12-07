@@ -150,8 +150,31 @@ final class RemoteControlView: PreviewView {
 
     // MARK: - 滚动
 
+    /// 原样转发本机已经算好的滚动增量 + 手势相位。触控板:像素级增量(本机已加过速)+ phase/momentum,
+    /// 被控端据此注入"连续"滚动事件,不会再加速一次;滚轮:按"行"转发。
     override func scrollWheel(with event: NSEvent) {
-        onInput?(.scroll(dx: Double(event.scrollingDeltaX), dy: Double(event.scrollingDeltaY)))
+        onInput?(.scroll(dx: Double(event.scrollingDeltaX), dy: Double(event.scrollingDeltaY),
+                         precise: event.hasPreciseScrollingDeltas,
+                         phase: Self.cgScrollPhase(event.phase),
+                         momentum: Self.cgMomentumPhase(event.momentumPhase)))
+    }
+
+    /// NSEvent.Phase → CGScrollPhase(began 1 / changed 2 / ended 4 / cancelled 8 / mayBegin 128)。
+    static func cgScrollPhase(_ p: NSEvent.Phase) -> UInt8 {
+        if p.contains(.began) { return 1 }
+        if p.contains(.changed) || p.contains(.stationary) { return 2 }
+        if p.contains(.ended) { return 4 }
+        if p.contains(.cancelled) { return 8 }
+        if p.contains(.mayBegin) { return 128 }
+        return 0
+    }
+
+    /// NSEvent.momentumPhase → CGMomentumScrollPhase(begin 1 / continue 2 / end 3)。
+    static func cgMomentumPhase(_ p: NSEvent.Phase) -> UInt8 {
+        if p.contains(.began) { return 1 }
+        if p.contains(.changed) || p.contains(.stationary) { return 2 }
+        if p.contains(.ended) || p.contains(.cancelled) { return 3 }
+        return 0
     }
 
     // MARK: - 键盘

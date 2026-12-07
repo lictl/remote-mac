@@ -70,9 +70,11 @@ VideoToolbox (HEVC), and Network.framework — no third-party SDKs.
   It runs as a menu bar app (no Dock icon) showing status, room code, copy pairing secret,
   pause/resume, refresh code, permissions and quit.
 - **Input passthrough** — mouse, keyboard, scroll, and Mission Control / Spaces gestures.
+  Trackpad scrolling is forwarded as continuous scroll events with gesture and momentum phases,
+  so the Host doesn't accelerate it a second time. Mouse-wheel scrolling is sent in lines.
   Held keys and mouse buttons are released when a session ends or the Controller window loses
   focus, so nothing stays stuck on the Host.
-- **~104 unit tests** covering the handshake/crypto, framing, codecs, layout, and config parsing,
+- **~108 unit tests** covering the handshake/crypto, framing, codecs, layout, and config parsing,
   plus opt-in socket-level integration tests (see [Tests](#tests)).
 
 ## Screenshots
@@ -181,6 +183,7 @@ setups); it must be identical on both Macs and long and random.
 | `ZHIKONG_ADAPTIVE` | `1` — enable adaptive bitrate |
 | `ZHIKONG_WAN_BITRATE` / `..._MAXDIM` / `..._KEYFRAME` / `..._BITRATE_MAX` | encoder tuning for WAN |
 | `ZHIKONG_AUDIO_PCM` | `1` — disable AAC, send uncompressed audio |
+| `ZHIKONG_SCROLL_SCALE` | scroll speed multiplier on the Host (default `1` = same feel as the Controller's trackpad) |
 | `ZHIKONG_SMOOTH` | `1` (Controller) — use the 25–160 ms jitter buffer instead of display-on-decode (smoother video, more latency) |
 
 Precedence: env vars > `~/.zhikong/relay.conf` > LAN default.

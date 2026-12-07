@@ -19,6 +19,13 @@ final class EventInjector {
     private var leftDown = false
     /// 已注入但未抬起的键/鼠标键。会话结束时 `releaseAll()` 补发抬起,防被控端卡键。
     private var held = HeldInputTracker()
+    /// 像素滚动的小数余量(触控板增量常是 0.5px 这类小数;整数部分注入,余量累积到下次)。
+    private var scrollRemainder = (x: 0.0, y: 0.0)
+    /// 滚动灵敏度倍数(`ZHIKONG_SCROLL_SCALE`,默认 1 = 与控制端本机手感一致)。
+    private static let scrollScale: Double = {
+        let v = ProcessInfo.processInfo.environment["ZHIKONG_SCROLL_SCALE"].flatMap(Double.init) ?? 1
+        return v.isFinite && v > 0 ? min(v, 10) : 1
+    }()
 
     /// 注入一条事件。只在 HostServer 内部队列上调用(与 `releaseAll` 同线程,状态无需加锁)。
     func inject(_ event: InputEvent) {
@@ -45,15 +52,13 @@ final class EventInjector {
                          mouseCursorPosition: lastPoint,
                          mouseButton: left ? .left : .right))
 
-        case .scroll(let dx, let dy):
-            // wheel1=垂直(dy),wheel2=水平(dx);像素单位。
+        case .scroll(let dx, let dy, let precise, let phase, let momentum):
             // 必须先钳:`Int32(_: Double)` 对 NaN/Inf/超 Int32 范围会直接 trap——
-            // 这是网络载荷,异常值不能换来被控端崩溃。±10000 px/事件远超真实触控板滚动量。
+            // 这是网络载荷,异常值不能换来被控端崩溃。±10000/事件远超真实滚动量。
             guard dx.isFinite, dy.isFinite else { return }
-            let cdx = Int32(min(max(dx, -10_000), 10_000))
-            let cdy = Int32(min(max(dy, -10_000), 10_000))
-            post(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
-                         wheel1: cdy, wheel2: cdx, wheel3: 0))
+            let sx = min(max(dx * Self.scrollScale, -10_000), 10_000)
+            let sy = min(max(dy * Self.scrollScale, -10_000), 10_000)
+            postScroll(dx: sx, dy: sy, precise: precise, phase: phase, momentum: momentum)
 
         case .key(let keyCode, let down, let modifiers):
             let e = CGEvent(keyboardEventSource: nil, virtualKey: keyCode, keyDown: down)
@@ -66,6 +71,33 @@ final class EventInjector {
         case .missionControl(let up):
             missionControl(up: up)
         }
+    }
+
+    /// 注入滚动。
+    ///
+    /// 触控板(precise):控制端的增量**已经过它本机的加速曲线**。若注入成普通滚轮事件,被控端会把它当
+    /// "滚轮咔哒"再加速一次 → 两指一划就飞出去。所以标记为**连续**滚动(`IsContinuous=1`)并带上
+    /// 手势相位/惯性相位,被控端按触控板语义原样使用(含 App 的回弹、惯性判断),不再二次加速。
+    /// 小数像素累积余量,慢速滚动不丢。
+    ///
+    /// 滚轮(非 precise):增量单位是"行",按行注入(之前误当像素发,滚轮几乎不动)。
+    private func postScroll(dx: Double, dy: Double, precise: Bool, phase: UInt8, momentum: UInt8) {
+        guard precise else {
+            let lx = Int32(dx.rounded(.awayFromZero)), ly = Int32(dy.rounded(.awayFromZero))
+            post(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 2, wheel1: ly, wheel2: lx, wheel3: 0))
+            return
+        }
+        if phase == 1 || phase == 128 || (momentum == 1) { scrollRemainder = (0, 0) }   // 新手势:清余量
+        let totalX = dx + scrollRemainder.x, totalY = dy + scrollRemainder.y
+        let ix = totalX.rounded(.towardZero), iy = totalY.rounded(.towardZero)
+        scrollRemainder = (totalX - ix, totalY - iy)
+        guard let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2,
+                              wheel1: Int32(iy), wheel2: Int32(ix), wheel3: 0) else { return }
+        e.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        e.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(phase))
+        e.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Int64(momentum))
+        // 不手动改 FixedPtDelta:那是"行"单位,构造器已按像素值换算好,改成像素会让按行滚的 App 滚十倍远。
+        post(e)
     }
 
     /// 会话结束(断开/被替换/控制端离线):把仍按着的键与鼠标键全部抬起。

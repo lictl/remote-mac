@@ -8,7 +8,10 @@ import Foundation
 /// 线格式:`tag(1B) | 各分支字段`。
 /// - `mouseMove(nx,ny)`   tag=1:nx(Float64 大端) + ny(Float64 大端)
 /// - `mouseButton(button,down)` tag=2:button(1B) + down(1B,0/1)
-/// - `scroll(dx,dy)`      tag=3:dx(Float64 大端) + dy(Float64 大端)
+/// - `scroll(dx,dy,precise,phase,momentum)` tag=3:dx(Float64 大端) + dy(Float64 大端)
+///   + precise(1B:1=触控板/妙控鼠标的像素级增量,0=滚轮的"行") + phase(1B,CGScrollPhase)
+///   + momentum(1B,CGMomentumScrollPhase)。phase/momentum 让被控端把它当成真正的触控板手势
+///   (连续滚动、惯性、回弹),而不是一串滚轮"咔哒"——后者会被被控端**再加速一次**,滚得过猛。
 /// - `key(keyCode,down,modifiers)` tag=4:keyCode(2B 大端) + down(1B) + modifiers(8B 大端)
 /// - `switchSpace(left)`  tag=5:left(1B,0/1)。一次完整水平手势的离散「切桌面」意图,
 ///   方向 left=左/右,Host 端映射到 Ctrl+←/→(via AppleScript)。
@@ -19,7 +22,7 @@ import Foundation
 enum InputEvent: Equatable {
     case mouseMove(nx: Double, ny: Double)
     case mouseButton(button: UInt8, down: Bool)
-    case scroll(dx: Double, dy: Double)
+    case scroll(dx: Double, dy: Double, precise: Bool = true, phase: UInt8 = 0, momentum: UInt8 = 0)
     case key(keyCode: UInt16, down: Bool, modifiers: UInt64)
     case switchSpace(left: Bool)
     case missionControl(up: Bool)
@@ -46,10 +49,13 @@ enum InputEvent: Equatable {
             out.append(Tag.mouseButton.rawValue)
             out.append(button)
             out.append(down ? 1 : 0)
-        case .scroll(let dx, let dy):
+        case .scroll(let dx, let dy, let precise, let phase, let momentum):
             out.append(Tag.scroll.rawValue)
             out.appendBigEndian(dx.bitPattern)
             out.appendBigEndian(dy.bitPattern)
+            out.append(precise ? 1 : 0)
+            out.append(phase)
+            out.append(momentum)
         case .key(let keyCode, let down, let modifiers):
             out.append(Tag.key.rawValue)
             out.appendBigEndian(keyCode)
@@ -81,8 +87,11 @@ enum InputEvent: Equatable {
             guard let button = reader.readUInt8(), let downRaw = reader.readUInt8() else { return nil }
             event = .mouseButton(button: button, down: downRaw != 0)
         case .scroll:
-            guard let dxBits = reader.readUInt64BE(), let dyBits = reader.readUInt64BE() else { return nil }
-            event = .scroll(dx: Double(bitPattern: dxBits), dy: Double(bitPattern: dyBits))
+            guard let dxBits = reader.readUInt64BE(), let dyBits = reader.readUInt64BE(),
+                  let preciseRaw = reader.readUInt8(), let phase = reader.readUInt8(),
+                  let momentum = reader.readUInt8() else { return nil }
+            event = .scroll(dx: Double(bitPattern: dxBits), dy: Double(bitPattern: dyBits),
+                            precise: preciseRaw != 0, phase: phase, momentum: momentum)
         case .key:
             guard let keyCode = reader.readUInt16BE(),
                   let downRaw = reader.readUInt8(),

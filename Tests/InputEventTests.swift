@@ -7,6 +7,9 @@ final class InputEventTests: XCTestCase {
             .mouseMove(nx: 0.25, ny: 0.75),
             .mouseButton(button: 0, down: true),
             .scroll(dx: -3.0, dy: 12.5),
+            .scroll(dx: 0.5, dy: -1.25, precise: true, phase: 2, momentum: 0),
+            .scroll(dx: 0, dy: 3, precise: false, phase: 0, momentum: 0),
+            .scroll(dx: 0, dy: -40, precise: true, phase: 0, momentum: 2),
             .key(keyCode: 36, down: false, modifiers: 0x1234),
         ]
         for e in cases { XCTAssertEqual(InputEvent.decode(e.encode()), e) }
