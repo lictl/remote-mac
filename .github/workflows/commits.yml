@@ -1,0 +1,47 @@
+name: Commit messages
+
+# Release notes are generated from commit subjects (cliff.toml), so new commits must follow
+# Conventional Commits. See docs/development.md › Commit messages.
+# Kept apart from ci.yml: "edited" re-runs this when a PR title changes, and in ci.yml it would
+# cancel the macOS test run of the same ref.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Conventional Commits
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # A squash merge uses the PR title as the commit subject.
+      - name: PR title
+        if: github.event_name == 'pull_request'
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: scripts/check-commits.sh --subject "$TITLE"
+
+      - name: Commit subjects
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # A new branch or a force push has no usable "before": check the pushed commit alone.
+          if [[ "$BASE" =~ ^0+$ ]] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "No usable base commit ($BASE); checking $HEAD_SHA only"
+            BASE="$HEAD_SHA^"
+          fi
+          scripts/check-commits.sh --range "$BASE..$HEAD_SHA"
