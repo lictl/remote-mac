@@ -26,6 +26,14 @@ final class HostServer {
     var onRelayRejected: (() -> Void)?
     /// 有连接因配对口令不符被拒(仅日志/提示用)。
     var onAuthFailed: (() -> Void)?
+    /// 视频链路刚从排队中恢复、且期间跳过过帧 → 上层应立即补发最新画面。
+    var onVideoBacklogCleared: (() -> Void)?
+
+    /// 基于控制端帧回执的发送节流(见 FrameAck.swift)。
+    let videoPacer = VideoPacer()
+
+    /// 链路正在排队 → 跳过编码这一帧(捕获线程调用)。
+    func shouldSkipVideoFrame() -> Bool { videoPacer.shouldSkip() }
 
     /// 一条连接及其协议状态(仅内部队列访问)。
     private final class Link {
@@ -213,6 +221,7 @@ final class HostServer {
             if old.link !== link { old.link.conn.cancel() }
         }
         active = (link, session)
+        videoPacer.reset()
         onSessionStarted?()
     }
 
@@ -302,6 +311,8 @@ final class HostServer {
             if let text = ClipboardMessage.decode(plain) { onClipboard?(text) }
         } else if head == FeedbackMessage.magic {
             if let fps = FeedbackMessage.decode(plain) { onFeedback?(fps) }
+        } else if let pts = FrameAck.decode(plain) {
+            if videoPacer.didAck(pts: pts) { onVideoBacklogCleared?() }
         } else if KeyframeRequest.isRequest(plain) {
             onKeyframeRequest?()
         } else if let event = InputEvent.decode(plain) {
@@ -311,14 +322,17 @@ final class HostServer {
 
     // MARK: - 发
 
-    func send(_ packet: VideoFramePacket) { sendFramed(packet.encode()) }
+    func send(_ packet: VideoFramePacket) {
+        if sendFramed(packet.encode()) { videoPacer.didSend(pts: packet.pts) }
+    }
     func send(_ packet: AudioPacket) { sendFramed(packet.encode()) }
     func sendClipboard(_ text: String) { sendFramed(ClipboardMessage.encode(text)) }
 
     /// 只发给**已认证的活动会话**;无会话/未就绪 → 丢弃(实时流不重传)。可从任意线程调。
-    private func sendFramed(_ payload: Data) {
-        guard let current = active, case .ready = current.link.conn.state else { return }
-        current.session.seal(payload) { sealed in
+    @discardableResult
+    private func sendFramed(_ payload: Data) -> Bool {
+        guard let current = active, case .ready = current.link.conn.state else { return false }
+        return current.session.seal(payload) { sealed in
             current.link.conn.send(content: StreamFramer.frame(sealed), completion: .contentProcessed { _ in })
         }
     }

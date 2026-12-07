@@ -552,6 +552,8 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
         }
         conn.onPacket = { [weak self] packet in
             guard let self else { return }
+            // 收到即回执(在连接队列上,不等主线程):Host 据此判断链路是否在排队、该不该跳帧。
+            self.conn.sendFrameAck(pts: packet.pts)
             self.recvFrameLock.lock(); self.recvFrameCount += 1; self.recvFrameLock.unlock()
             guard let sample = self.builder.build(from: packet) else {
                 // 解不出画面(中途加入还没等到关键帧 / 丢包失序)→ 主动要一个关键帧(已限频 0.5s),

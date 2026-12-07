@@ -45,6 +45,15 @@ final class NetworkIntegrationTests: XCTestCase {
         host.sendClipboard("来自被控端")
         wait(for: [gotInput, gotClip], timeout: 5)
 
+        // 视频帧 → 控制端回执 → Host 节流器出队并得到往返样本
+        let gotVideo = expectation(description: "video")
+        client.onPacket = { [client] p in client?.sendFrameAck(pts: p.pts); gotVideo.fulfill() }
+        host.send(VideoFramePacket(pts: 4242, isKeyframe: true, parameterSets: [Data([1])], nalData: Data([2, 3])))
+        wait(for: [gotVideo], timeout: 5)
+        let acked = NSPredicate { _, _ in self.host.videoPacer.stats().lastRTT != nil }
+        wait(for: [expectation(for: acked, evaluatedWith: nil)], timeout: 5)
+        XCTAssertEqual(host.videoPacer.stats().inFlight, 0)
+
         // 会话结束 → Host 收到 onSessionEnded(上层据此释放按住的键)
         let ended = expectation(description: "ended")
         host.onSessionEnded = { ended.fulfill() }

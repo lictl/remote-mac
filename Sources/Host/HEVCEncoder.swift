@@ -88,6 +88,9 @@ final class HEVCEncoder {
         }
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_AllowFrameReordering, value: kCFBooleanFalse)
+        // 苹果"超低延迟会议/云游戏"推荐配置的另外两项:告知实时帧率、编码速度优先于画质。
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_ExpectedFrameRate, value: 60 as CFNumber)
+        VTSessionSetProperty(s, key: kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality, value: kCFBooleanTrue)
         // 不让编码器攒帧:编一帧立即出一帧,去掉管线缓冲带来的额外延迟。
         VTSessionSetProperty(s, key: kVTCompressionPropertyKey_MaxFrameDelayCount, value: 0 as CFNumber)
         // 实时优先,不为省电牺牲延迟。

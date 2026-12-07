@@ -36,8 +36,13 @@ VideoToolbox (HEVC), and Network.framework — no third-party SDKs.
 
 ## Features
 
-- **Native HEVC pipeline** — ScreenCaptureKit capture → VideoToolbox hardware HEVC encode →
-  `AVSampleBufferDisplayLayer` decode/display with a rate-based jitter buffer.
+- **Native HEVC pipeline** — ScreenCaptureKit capture → VideoToolbox hardware HEVC encode
+  (Apple's ultra-low-latency settings) → `AVSampleBufferDisplayLayer`. Frames are displayed as
+  soon as they're decoded (an optional jitter buffer is available).
+- **Latency-first pacing** — the Controller acknowledges every frame. While frames are waiting
+  too long in flight (Wi-Fi or relay queueing), the Host skips *encoding* new frames instead of
+  piling them into the send buffer, so latency doesn't build up during fast motion such as
+  dragging a window. The Host logs the measured video round trip every 5 s (`[直控][时延]`).
 - **LAN with no server** — Bonjour auto-discovery. Paste the Host's pairing secret into the
   Controller once; it is remembered in the Keychain.
 - **Internet via your own relay** — a tiny Python relay (`server/`) you host; the app ships
@@ -67,7 +72,7 @@ VideoToolbox (HEVC), and Network.framework — no third-party SDKs.
 - **Input passthrough** — mouse, keyboard, scroll, and Mission Control / Spaces gestures.
   Held keys and mouse buttons are released when a session ends or the Controller window loses
   focus, so nothing stays stuck on the Host.
-- **~96 unit tests** covering the handshake/crypto, framing, codecs, layout, and config parsing,
+- **~104 unit tests** covering the handshake/crypto, framing, codecs, layout, and config parsing,
   plus opt-in socket-level integration tests (see [Tests](#tests)).
 
 ## Screenshots
@@ -176,6 +181,7 @@ setups); it must be identical on both Macs and long and random.
 | `ZHIKONG_ADAPTIVE` | `1` — enable adaptive bitrate |
 | `ZHIKONG_WAN_BITRATE` / `..._MAXDIM` / `..._KEYFRAME` / `..._BITRATE_MAX` | encoder tuning for WAN |
 | `ZHIKONG_AUDIO_PCM` | `1` — disable AAC, send uncompressed audio |
+| `ZHIKONG_SMOOTH` | `1` (Controller) — use the 25–160 ms jitter buffer instead of display-on-decode (smoother video, more latency) |
 
 Precedence: env vars > `~/.zhikong/relay.conf` > LAN default.
 

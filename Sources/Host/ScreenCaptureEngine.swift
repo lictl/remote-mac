@@ -96,6 +96,18 @@ final class ScreenCaptureEngine: NSObject, SCStreamOutput, SCStreamDelegate {
         idleTimer = timer
     }
 
+    /// 立即把最后一帧再交一次(经 `onRedeliver`)。发送端排队期间跳过了帧、排队刚解除时用:
+    /// 否则拖动停下时最后那一帧被跳过,控制端要等静止重发(0.5s)才对齐。
+    var onRedeliver: ((CVImageBuffer, CMTime) -> Void)?
+    func redeliverLastFrame() {
+        sampleQueue.async { [weak self] in
+            guard let self, self.stream != nil, let pb = self.lastImageBuffer else { return }
+            let now = CMClockGetTime(CMClockGetHostTimeClock())
+            self.lastDeliverySeconds = now.seconds
+            self.onRedeliver?(pb, now)
+        }
+    }
+
     func stop() {
         idleTimer?.cancel(); idleTimer = nil
         // lastImageBuffer 由捕获队列读写(帧回调/重发定时器都在 sampleQueue)——

@@ -357,8 +357,9 @@ final class HostController: NSObject {
         // 编码侧:NV12 像素缓冲 → HEVC → VideoFramePacket → 推送。回调在捕获队列。
         // 无人观看(isPeerActive=false)时直接跳过编码——发送端本来就会丢,编了纯属白耗 CPU。
         // 控制端一连上,常规帧/静止重发(≤0.5s,强制关键帧)立即恢复出画面。
+        // 链路在排队(帧回执迟迟不回)→ 跳过编码这一帧:不往发送缓冲里继续堆,画面延迟不累积。
         capture.onSampleBuffer = { [weak self] sampleBuffer in
-            guard let self, self.isPeerActive,
+            guard let self, self.isPeerActive, !self.server.shouldSkipVideoFrame(),
                   let pb = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
             self.encoder.encode(pb, pts: CMSampleBufferGetPresentationTimeStamp(sampleBuffer),
                                 forceKeyframe: self.consumeForceKeyframe())
@@ -366,9 +367,16 @@ final class HostController: NSObject {
         // 屏幕静止时低频重发最后一帧(强制关键帧):静止画面/新连入也能立刻看到,不必等用户去动一下。
         // 与 onSampleBuffer 同在捕获队列上串行调用,编码 PTS 仍单调(host 时钟)。
         capture.onIdleResend = { [weak self] pb, pts in
-            guard let self, self.isPeerActive else { return }
+            guard let self, self.isPeerActive, !self.server.shouldSkipVideoFrame() else { return }
             self.encoder.encode(pb, pts: pts, forceKeyframe: true)
         }
+        // 排队解除后立刻补上最新画面(普通 P 帧即可,参考链没断)。
+        capture.onRedeliver = { [weak self] pb, pts in
+            guard let self, self.isPeerActive else { return }
+            self.encoder.encode(pb, pts: pts, forceKeyframe: self.consumeForceKeyframe())
+        }
+        server.onVideoBacklogCleared = { [weak self] in self?.capture.redeliverLastFrame() }
+        startLatencyLog()
         // 捕获中途死掉(显示器深睡/登出/SCK 故障)→ 拆干净后按退避自动恢复,不能让被控端永久黑屏。
         capture.onError = { [weak self] error in
             NSLog("[直控] 捕获中断,将自动恢复: \(error)")
@@ -414,6 +422,25 @@ final class HostController: NSObject {
             self.showWindow()
         }
         refreshStatus()
+    }
+
+    // MARK: - 时延统计
+
+    private var latencyLogTimer: Timer?
+    private var lastSkipped = 0
+
+    /// 有控制端时每 5s 记一行实测视频往返(帧发出 → 控制端回执)与跳帧数,便于排查"画面跟手"问题。
+    private func startLatencyLog() {
+        let t = Timer(timeInterval: 5, repeats: true) { [weak self] _ in
+            guard let self, self.isPeerActive else { return }
+            let s = self.server.videoPacer.stats()
+            let ms = { (v: Double?) in v.map { String(format: "%.0f", $0 * 1000) } ?? "—" }
+            NSLog("[直控][时延] 视频往返 最小 %@ms / 最近 %@ms,在途 %d 帧,5s 内跳过编码 %d 帧",
+                  ms(s.minRTT), ms(s.lastRTT), s.inFlight, s.skipped - self.lastSkipped)
+            self.lastSkipped = s.skipped
+        }
+        RunLoop.main.add(t, forMode: .common)
+        latencyLogTimer = t
     }
 
     // MARK: - 菜单栏 / 权限
@@ -480,6 +507,7 @@ final class HostController: NSObject {
     /// 停止(由顶层 AppDelegate 在退出/切换角色时调用)。
     func stop() {
         statusBar?.remove(); statusBar = nil
+        latencyLogTimer?.invalidate(); latencyLogTimer = nil
         permissionGuide.close()
         permissionWatch?.invalidate(); permissionWatch = nil
         captureStopWork?.cancel(); captureStopWork = nil

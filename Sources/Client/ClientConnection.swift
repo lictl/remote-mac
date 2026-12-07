@@ -326,6 +326,7 @@ final class ClientConnection {
     func send(_ event: InputEvent) { sendFramed(event.encode()) }
     func sendClipboard(_ text: String) { sendFramed(ClipboardMessage.encode(text)) }
     func sendFeedback(fps: Double) { sendFramed(FeedbackMessage.encode(fps: fps)) }
+    func sendFrameAck(pts: Int64) { sendFramed(FrameAck.encode(pts: pts)) }
 
     /// 向 Host 请求关键帧(ZKKR)。**限频 0.5s**,防中途加入时每个解不出的帧都请求一次。可从任意线程调。
     private let kfLock = NSLock()

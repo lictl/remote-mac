@@ -2,7 +2,14 @@ import AppKit
 import AVFoundation
 import CoreMedia
 
-/// 视频渲染视图。`AVSampleBufferDisplayLayer` + `AVSampleBufferRenderSynchronizer` 时基播放:
+/// 视频渲染视图。
+///
+/// ## 默认:低延迟模式(解码即显示)
+/// 远程桌面要的是"跟手":拖窗口时每一帧多等几十毫秒都能感觉到。默认给每帧打
+/// `DisplayImmediately`,解码完下一个刷新就上屏,不经任何缓冲;网络抖动表现为偶尔一帧早/晚,
+/// 而不是整体延迟。`ZHIKONG_SMOOTH=1` 切回下面的抖动缓冲(更平滑、多 25–160ms 延迟,适合看视频)。
+///
+/// ## 可选:抖动缓冲模式。`AVSampleBufferDisplayLayer` + `AVSampleBufferRenderSynchronizer` 时基播放:
 /// 帧带绝对 PTS,靠把时基对齐到 (PTS - targetDelay) 实现"延迟 targetDelay 后按 PTS 匀速显示"的抖动缓冲。
 ///
 /// ## 自适应抖动缓冲 v2(2026-06-10,经对抗审查重做)
@@ -13,6 +20,9 @@ import CoreMedia
 ///    单帧偶发尖峰不会触发加大,也不会打断缩小通道 → 收敛到"刚好够吸住当前抖动"的最小缓冲。
 /// 仅"大扰动(|误差|>200ms,暂停/burst 回灌)"与渲染器失败才硬重锚(罕见,跳一下可接受)。
 class PreviewView: NSView {
+    /// 抖动缓冲模式开关(`ZHIKONG_SMOOTH=1`);默认低延迟。
+    static let smoothPlayback = ProcessInfo.processInfo.environment["ZHIKONG_SMOOTH"] == "1"
+
     private let displayLayer = AVSampleBufferDisplayLayer()
     private let synchronizer = AVSampleBufferRenderSynchronizer()
     private var started = false
@@ -58,7 +68,7 @@ class PreviewView: NSView {
         // frame 已是按宽高比算好的内容矩形,故用 .resize 精确填充该矩形(不再二次 letterbox)。
         displayLayer.videoGravity = .resize
         layer?.addSublayer(displayLayer)
-        synchronizer.addRenderer(displayLayer.sampleBufferRenderer)
+        if Self.smoothPlayback { synchronizer.addRenderer(displayLayer.sampleBufferRenderer) }
         applyContentLayout()
     }
 
@@ -78,7 +88,7 @@ class PreviewView: NSView {
     /// 清空画面 → 纯黑(无信号/断开时调,避免残留旧帧或花屏)。下一帧会自动重建。
     func clear() {
         displayLayer.sampleBufferRenderer.flush()
-        synchronizer.setRate(0, time: .invalid)
+        if Self.smoothPlayback { synchronizer.setRate(0, time: .invalid) }
         started = false
         videoSize = .zero
         applyContentLayout()   // 尺寸归零 → 画面层归零 → 只剩黑底
@@ -91,6 +101,12 @@ class PreviewView: NSView {
             if newSize != videoSize { videoSize = newSize; applyContentLayout() }
         }
         let renderer = displayLayer.sampleBufferRenderer
+        guard Self.smoothPlayback else {
+            if renderer.status == .failed { renderer.flush() }   // 解码器出错:清掉重来(下个关键帧恢复)
+            Self.markDisplayImmediately(sampleBuffer)
+            renderer.enqueue(sampleBuffer)
+            return
+        }
         if renderer.status == .failed {
             renderer.flush()
             synchronizer.setRate(0, time: .invalid)
@@ -143,6 +159,15 @@ class PreviewView: NSView {
             }
             resetWindow()
         }
+    }
+
+    private static func markDisplayImmediately(_ sampleBuffer: CMSampleBuffer) {
+        guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: true),
+              CFArrayGetCount(attachments) > 0 else { return }
+        let dict = unsafeBitCast(CFArrayGetValueAtIndex(attachments, 0), to: CFMutableDictionary.self)
+        CFDictionarySetValue(dict,
+                             Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
+                             Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
     }
 
     private func resetWindow() {
