@@ -5,7 +5,7 @@ import Security
 /// since protocol v2; there is no longer a degraded plaintext or room-code-derived mode).
 ///
 /// Source priority (same on both ends):
-///   1. Config: `REMOTEMAC_SECRET` / the fixed secret in Settings / field 2 of `~/.remotemac/relay.conf`
+///   1. Config: the fixed secret in Settings / field 2 of `~/.remotemac/relay.conf`
 ///      (power users, unattended setups);
 ///   2. Keychain: the host **generates** and stores one on first run; the client stores it after
 ///      the user pastes it once in the connect window.

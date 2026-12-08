@@ -606,6 +606,17 @@
         }
       }
     },
+    "Keep this Mac awake while the Host runs": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被控端运行时保持这台 Mac 唤醒"
+          }
+        }
+      }
+    },
     "Keychain locked: unlock it, then toggle “Allow remote control”": {
       "extractionState": "manual",
       "localizations": {
@@ -1211,17 +1222,6 @@
         }
       }
     },
-    "Set by the environment variable %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已由环境变量 %@ 设定"
-          }
-        }
-      }
-    },
     "Settings…": {
       "extractionState": "manual",
       "localizations": {
@@ -1317,6 +1317,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "不再把这台 Mac 作为被控端?"
+          }
+        }
+      }
+    },
+    "Stops idle sleep of the Mac and its display, so you can still connect and the picture keeps moving. Closing the lid or choosing Sleep still sleeps.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "阻止 Mac 和显示器闲置睡眠,确保随时可以连接、画面不会冻结。合上盖子或选择「睡眠」仍会进入睡眠。"
           }
         }
       }

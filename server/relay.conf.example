@@ -1,7 +1,7 @@
 # RemoteMac relay configuration. Copy to ~/.remotemac/relay.conf on BOTH Macs (Host and Controller).
 #
 # When you need it:
-#   - Without this file (and without REMOTEMAC_RELAY), RemoteMac uses the local network
+#   - Without this file (and without a relay in Settings), RemoteMac uses the local network
 #     (Bonjour discovery, no server needed).
 #   - To connect over the internet, point both Macs at a relay you run yourself
 #     (see server/remotemac-relay.py and server/remotemac-relay.service).
@@ -17,7 +17,7 @@
 #                              random. It is never sent to the relay.
 #
 # The room code is not in this file: the Host generates it (and can refresh it); you enter it on
-# the Controller. Environment variables (REMOTEMAC_RELAY, REMOTEMAC_SECRET) take precedence.
+# the Controller. A relay or fixed secret set in Settings takes precedence.
 #
 # Replace the line below with your relay's address:
 relay.example.com:7777

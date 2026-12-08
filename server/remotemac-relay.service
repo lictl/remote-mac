@@ -6,7 +6,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-# Port 7777; if you change it, also change relay.conf / REMOTEMAC_RELAY on both ends
+# Port 7777; if you change it, also change the relay address (Settings or relay.conf) on both ends
 ExecStart=/usr/bin/python3 /root/remotemac-relay.py 7777
 Restart=always
 RestartSec=2

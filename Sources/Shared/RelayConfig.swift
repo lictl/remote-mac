@@ -5,11 +5,11 @@ import Foundation
 /// here; see `PairingSecret` (this file only reads config-file fields).
 ///
 /// **No built-in relay**: with nothing configured, connections use the LAN (Bonjour), which works out of the box with no server.
-/// For WAN use, point it at your **self-hosted** relay (see `server/remotemac-relay.py`). Sources (priority: env > Settings > `~/.remotemac/relay.conf`):
-///   Address: `REMOTEMAC_RELAY=ip:port` / Settings / relay.conf field 1 (unset → LAN)
-///   Passphrase: `REMOTEMAC_SECRET` / Settings / relay.conf field 2 (optional; if unset, the pairing passphrase in the Keychain is used, see `PairingSecret`)
-///   Fixed code: `REMOTEMAC_ROOM` (optional, for testing; empty by default → generated/entered dynamically)
-/// `REMOTEMAC_LAN=1` or "Local network" in Settings → force LAN Bonjour.
+/// For WAN use, point it at your **self-hosted** relay (see `server/remotemac-relay.py`). Sources (priority: Settings > `~/.remotemac/relay.conf`):
+///   Address: Settings / relay.conf field 1 (unset → LAN)
+///   Passphrase: Settings / relay.conf field 2 (optional; if unset, the pairing passphrase in the Keychain is used, see `PairingSecret`)
+///   Fixed code: `REMOTEMAC_ROOM` (developer switch, for testing; empty by default → generated/entered dynamically)
+/// "Local network" in Settings → LAN Bonjour.
 ///
 /// After connecting to the relay, the peer sends the handshake `ZKRELAY <HOST|CLIENT> <ROOM> <TOKEN>\n`; after that it is an end-to-end encrypted byte stream.
 /// TOKEN is derived from the pairing passphrase (`PairingKeys.relayToken`): the relay uses it to reject strangers who "only know the remote code",
@@ -21,28 +21,20 @@ struct RelayConfig {
     let room: String
 
     /// Parses the relay address (the room code is dynamic and not handled here).
-    /// No relay address configured explicitly (env `REMOTEMAC_RELAY`, Settings, or field 1 of `~/.remotemac/relay.conf`) → nil → LAN Bonjour.
-    /// `REMOTEMAC_LAN=1` or "Local network" in Settings also forces nil. **No relay address is built in**: for WAN, point it at a self-hosted relay.
+    /// No relay address configured explicitly (Settings, or field 1 of `~/.remotemac/relay.conf`) → nil → LAN Bonjour.
+    /// "Local network" in Settings also gives nil. **No relay address is built in**: for WAN, point it at a self-hosted relay.
     static func load() -> RelayConfig? {
-        let env = AppSettings.environment
-        if env["REMOTEMAC_LAN"] == "1" { return nil }
+        guard AppSettings.useRelay, let relay = clean(AppSettings.relayAddress),
+              let (host, port) = parseAddr(relay) else { return nil }
 
-        let relay: String?
-        if let fromEnv = AppSettings.env(.relay) {
-            relay = fromEnv
-        } else {
-            relay = AppSettings.useRelay ? clean(AppSettings.relayAddress) : nil
-        }
-        guard let relay, let (host, port) = parseAddr(relay) else { return nil }
-
-        let room = clean(env["REMOTEMAC_ROOM"]) ?? ""
+        let room = clean(AppSettings.environment["REMOTEMAC_ROOM"]) ?? ""
         return RelayConfig(host: host, port: port, room: room)
     }
 
-    /// The end-to-end passphrase set explicitly in config: `REMOTEMAC_SECRET` / Settings / relay.conf field 2 (used for both LAN and WAN).
+    /// The end-to-end passphrase set explicitly in config: Settings / relay.conf field 2 (used for both LAN and WAN).
     /// Unset → nil, and `PairingSecret` falls back to the pairing passphrase in the Keychain.
     static func configuredSecret() -> String? {
-        AppSettings.env(.secret) ?? clean(AppSettings.fixedSecret) ?? clean(fileField(1))
+        clean(AppSettings.fixedSecret) ?? clean(fileField(1))
     }
 
     /// Field `index` of the first effective line of relay.conf (space-separated; # comments and blank lines skipped). nil if absent.

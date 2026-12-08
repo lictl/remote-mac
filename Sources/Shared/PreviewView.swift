@@ -8,7 +8,7 @@ import CoreMedia
 /// Remote desktop must feel responsive: an extra few tens of ms per frame is noticeable when
 /// dragging a window. By default every frame is tagged `DisplayImmediately`, so it goes on screen
 /// at the next refresh after decoding with no buffering; network jitter shows up as an occasional
-/// early/late frame rather than overall latency. `REMOTEMAC_SMOOTH=1` switches back to the jitter
+/// early/late frame rather than overall latency. "Smoother video" in Settings switches back to the jitter
 /// buffer below (smoother, 25–160ms more latency, good for watching video).
 ///
 /// ## Optional: jitter-buffer mode. Timebase playback via `AVSampleBufferDisplayLayer` +
@@ -29,7 +29,7 @@ import CoreMedia
 /// Only "large disturbances (|error| > 200ms, pause/burst refill)" and renderer failure hard
 /// re-anchor (rare; one jump is acceptable).
 class PreviewView: NSView {
-    /// Jitter-buffer mode switch (Settings / `REMOTEMAC_SMOOTH=1`); low latency by default. Read once per launch.
+    /// Jitter-buffer mode switch (Settings); low latency by default. Read once per launch.
     static let smoothPlayback = AppSettings.smoothPlayback
 
     private let displayLayer = AVSampleBufferDisplayLayer()

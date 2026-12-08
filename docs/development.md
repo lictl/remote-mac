@@ -74,14 +74,15 @@ open build/Build/Products/Debug/RemoteMac.app
 to the `xcodebuild` command. macOS then treats every rebuild as a new app, so the Host's
 permissions have to be granted again after each build.
 
-Skip the role picker while developing:
+Skip the role picker while developing, for example to run a Host and a Controller on one Mac:
 
 ```sh
 open --env REMOTEMAC_ROLE=host   -n build/Build/Products/Debug/RemoteMac.app
 open --env REMOTEMAC_ROLE=client -n build/Build/Products/Debug/RemoteMac.app
 ```
 
-Developer-only switches: `REMOTEMAC_ROOM` (fixed room code), `REMOTEMAC_AUDIO_PCM=1`
+Settings have no environment variables; these developer-only switches do:
+`REMOTEMAC_ROLE` (above), `REMOTEMAC_ROOM` (fixed room code), `REMOTEMAC_AUDIO_PCM=1`
 (uncompressed audio), `REMOTEMAC_WAN_KEYFRAME`, `REMOTEMAC_WAN_BITRATE_MIN` /
 `REMOTEMAC_WAN_BITRATE_MAX` (adaptive bitrate bounds) and `REMOTEMAC_GESTURE_PROBE=1` (logs
 raw trackpad gesture events). User-facing settings are listed in the [README](../README.md#settings).
@@ -153,7 +154,7 @@ relay's own plaintext frames are `ZKRL` (peer presence) and `ZKRX` (join rejecte
 prefixes and the relay's `ZKRELAY` handshake line date from ZhiKong and are kept for protocol
 stability.
 
-**Latency.** The Controller shows each frame as soon as it's decoded (`REMOTEMAC_SMOOTH=1`
+**Latency.** The Controller shows each frame as soon as it's decoded ("Smoother video"
 switches to a jitter buffer). It acknowledges every frame; `VideoPacer` on the Host skips
 *encoding* new frames while the oldest unacknowledged frame has waited longer than the baseline
 round trip plus 35 ms, so queues don't build up during fast motion. The encoder uses Apple's

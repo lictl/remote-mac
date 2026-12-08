@@ -123,25 +123,9 @@ don't need to change anything. Changes are saved at once; most take effect after
 | Scroll speed | Host: scroll speed multiplier (default `1`) |
 | Video bitrate / Maximum resolution over a relay | Host: default 7 Mbps at native resolution |
 | Lower the bitrate automatically | Host: reduce the bitrate when the connection struggles |
+| Keep this Mac awake | Host: block idle sleep of the Mac and its display while the Host runs (default on) |
 | Fill the window height | Controller: fill the window height and pan at the edges instead of fitting the whole screen |
 | Smoother video | Controller: smoother video at the cost of 25–160 ms extra latency |
-
-Each setting can also be set with an environment variable, which wins over the Settings
-window (the window then shows it as read-only). For example
-`open --env REMOTEMAC_SMOOTH=1 -a RemoteMac`, or `launchctl setenv REMOTEMAC_SMOOTH 1` to apply
-it to every launch (including at login).
-
-| Variable | Effect |
-|---|---|
-| `REMOTEMAC_ROLE` | `host` or `client`: skip the role picker |
-| `REMOTEMAC_LAN` | `1`: ignore any relay configuration and use the local network |
-| `REMOTEMAC_RELAY` | `host:port` of your relay |
-| `REMOTEMAC_SECRET` | A fixed pairing secret for both Macs |
-| `REMOTEMAC_SCROLL_SCALE` | Host: scroll speed multiplier |
-| `REMOTEMAC_FILL_HEIGHT` | Controller `1`: fill the window height and pan at the edges |
-| `REMOTEMAC_SMOOTH` | Controller `1`: smoother video with extra latency |
-| `REMOTEMAC_WAN_BITRATE`, `REMOTEMAC_WAN_MAXDIM` | Host: video bitrate (bps) and maximum long side (pixels) over the relay |
-| `REMOTEMAC_ADAPTIVE` | Host `1`: lower the bitrate automatically when the connection struggles |
 
 ## Troubleshooting
 

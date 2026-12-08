@@ -62,7 +62,7 @@ final class HEVCSampleBufferBuilder {
             sampleTimingEntryCount: 1, sampleTimingArray: &timing, sampleSizeEntryCount: 1,
             sampleSizeArray: &sizeArr, sampleBufferOut: &sample)
         // PreviewView decides when to display: DisplayImmediately by default (low latency),
-        // or a PTS-driven jitter buffer with REMOTEMAC_SMOOTH=1. Here we only carry the real PTS.
+        // or a PTS-driven jitter buffer with "Smoother video" on. Here we only carry the real PTS.
         guard sampleStatus == noErr, let sample else { return nil }
         return sample
     }

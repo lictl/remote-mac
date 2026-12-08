@@ -15,11 +15,11 @@ final class HostController: NSObject {
     private let injector = EventInjector()
     /// Audio packing: AAC by default (saves WAN bandwidth); `REMOTEMAC_AUDIO_PCM=1` falls back to uncompressed Float32.
     private let audioPacker = AudioPacker(useAAC: ProcessInfo.processInfo.environment["REMOTEMAC_AUDIO_PCM"] != "1")
-    /// Prevents idle sleep: as a remote-control host this Mac must stay awake (see SleepInhibitor). Held for the whole run.
+    /// Prevents idle sleep while the Host runs, if "Keep this Mac awake" is on (see SleepInhibitor).
     private let sleepInhibitor = SleepInhibitor()
     /// Bidirectional clipboard sync (plain text).
     private let clipboardSync = ClipboardSync()
-    /// Adaptive bitrate (opt-in in Settings / REMOTEMAC_ADAPTIVE=1). nil = fixed bitrate.
+    /// Adaptive bitrate (opt-in in Settings). nil = fixed bitrate.
     private var adaptive: AdaptiveBitrateController?
     private let frameCountLock = NSLock()
     private var sentFrameCount = 0
@@ -54,7 +54,7 @@ final class HostController: NSObject {
     private var relayConfig: RelayConfig?
     /// Pairing passphrase (required by protocol v2, for both LAN and WAN). Config wins; otherwise the one auto-generated in the Keychain on first run.
     private var pairingSecret = ""
-    /// Passphrase comes from config (Settings / REMOTEMAC_SECRET / relay.conf) → not shown in the window and cannot be regenerated.
+    /// Passphrase comes from config (Settings / relay.conf) → not shown in the window and cannot be regenerated.
     private var secretFromConfig = false
     private var pairingKeys: PairingKeys { PairingKeys(secret: pairingSecret) }
     /// Whether remote control is allowed (the toggle). Off → service stops; no Host present on the relay, so nobody can connect.
@@ -275,8 +275,13 @@ final class HostController: NSObject {
 
         window.center()
         // Accessibility/Screen Recording requests are all handled by the permission guide (no system dialogs at launch anymore).
-        // Always-on remote control: prevent system/display idle sleep (otherwise the Studio sleeps while you're away, can't be reached, and capture stalls).
-        sleepInhibitor.begin(reason: "RemoteMac: Host service running")
+        // Always-on remote control: prevent system/display idle sleep (otherwise the Mac sleeps while you're away, can't be reached, and capture stalls).
+        // The setting can be switched in Settings while the Host runs.
+        applyKeepAwake()
+        keepAwakeObserver = NotificationCenter.default.addObserver(
+            forName: AppSettings.keepAwakeDidChange, object: nil, queue: .main) { [weak self] _ in
+            self?.applyKeepAwake()
+        }
 
         // "Controller connected" = a session authenticated with the pairing passphrase (same meaning on LAN/WAN; a bare TCP/relay connection doesn't count).
         server.onSessionStarted = { [weak self] in
@@ -312,14 +317,14 @@ final class HostController: NSObject {
         // When the client can't decode it requests a keyframe (ZKKR) → force IDR on the next frame (the flag is thread-safe, no main-thread hop needed).
         server.onKeyframeRequest = { [weak self] in self?.setForceKeyframeNext() }
 
-        // WAN mode (a relay set in Settings / REMOTEMAC_RELAY / relay.conf) → outbound to the relay; otherwise LAN Bonjour.
+        // WAN mode (a relay set in Settings / relay.conf) → outbound to the relay; otherwise LAN Bonjour.
         if let relay = RelayConfig.load() {
             relayConfig = relay
             NSLog("[RemoteMac] Host WAN mode → relay %@:%d (end-to-end encrypted)", relay.host, Int(relay.port))
-            // WAN quality (Settings, or env; restart RemoteMac after changing). Default: **native resolution + 7 Mbps** (clarity vs. responsiveness).
-            //   Maximum resolution (REMOTEMAC_WAN_MAXDIM)  cap on the long side; 0 = native. On weak networks use 1920/1440 to save bandwidth
-            //   Bitrate (REMOTEMAC_WAN_BITRATE)            bps (default 7_000_000); still laggy → lower it (5000000/4000000); want sharper and the link can take it → raise it
-            //   REMOTEMAC_WAN_KEYFRAME                     keyframe interval in frames (default 60; env only)
+            // WAN quality (Settings; restart RemoteMac after changing). Default: **native resolution + 7 Mbps** (clarity vs. responsiveness).
+            //   Maximum resolution      cap on the long side; 0 = native. On weak networks use 1920/1440 to save bandwidth
+            //   Bitrate                 bps (default 7_000_000); still laggy → lower it (5000000/4000000); want sharper and the link can take it → raise it
+            //   REMOTEMAC_WAN_KEYFRAME  keyframe interval in frames (default 60; developer switch)
             // ⚠️ Trade-off: bitrate is the main driver of latency. Higher is sharper but eats bandwidth; saturating the link causes bufferbloat that slows everything (input too).
             //    Resolution barely affects latency, only "sharpness at a given bitrate". The encoder has a DataRateLimits (1.5x) hard cap, plus the relay drops frames on slow links as a fallback.
             let env = AppSettings.environment
@@ -522,7 +527,20 @@ final class HostController: NSObject {
         encoder.stop()
         server.stop(waitUntilDone: true)   // wait for the session-ended callback (releasing keys held on the host) before returning
         clipboardSync.stop()
+        if let keepAwakeObserver { NotificationCenter.default.removeObserver(keepAwakeObserver) }
+        keepAwakeObserver = nil
         sleepInhibitor.end()
+    }
+
+    private var keepAwakeObserver: NSObjectProtocol?
+
+    /// Holds or releases the sleep assertion to match the "Keep this Mac awake" setting.
+    private func applyKeepAwake() {
+        if AppSettings.keepAwake {
+            sleepInhibitor.begin(reason: "RemoteMac: Host service running")
+        } else {
+            sleepInhibitor.end()
+        }
     }
     /// The host must stay resident: the top-level AppDelegate uses this to keep running when the window closes.
     var staysResidentOnWindowClose: Bool { true }
