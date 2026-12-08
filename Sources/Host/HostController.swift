@@ -19,7 +19,7 @@ final class HostController: NSObject {
     private let sleepInhibitor = SleepInhibitor()
     /// Bidirectional clipboard sync (plain text).
     private let clipboardSync = ClipboardSync()
-    /// Adaptive bitrate (opt-in: REMOTEMAC_ADAPTIVE=1). nil = fixed bitrate.
+    /// Adaptive bitrate (opt-in in Settings / REMOTEMAC_ADAPTIVE=1). nil = fixed bitrate.
     private var adaptive: AdaptiveBitrateController?
     private let frameCountLock = NSLock()
     private var sentFrameCount = 0
@@ -54,7 +54,7 @@ final class HostController: NSObject {
     private var relayConfig: RelayConfig?
     /// Pairing passphrase (required by protocol v2, for both LAN and WAN). Config wins; otherwise the one auto-generated in the Keychain on first run.
     private var pairingSecret = ""
-    /// Passphrase comes from config (REMOTEMAC_SECRET / relay.conf) → not shown in the window and cannot be regenerated.
+    /// Passphrase comes from config (Settings / REMOTEMAC_SECRET / relay.conf) → not shown in the window and cannot be regenerated.
     private var secretFromConfig = false
     private var pairingKeys: PairingKeys { PairingKeys(secret: pairingSecret) }
     /// Whether remote control is allowed (the toggle). Off → service stops; no Host present on the relay, so nobody can connect.
@@ -312,19 +312,19 @@ final class HostController: NSObject {
         // When the client can't decode it requests a keyframe (ZKKR) → force IDR on the next frame (the flag is thread-safe, no main-thread hop needed).
         server.onKeyframeRequest = { [weak self] in self?.setForceKeyframeNext() }
 
-        // WAN mode (REMOTEMAC_RELAY + REMOTEMAC_ROOM set) → outbound to the relay; otherwise LAN Bonjour.
+        // WAN mode (a relay set in Settings / REMOTEMAC_RELAY / relay.conf) → outbound to the relay; otherwise LAN Bonjour.
         if let relay = RelayConfig.load() {
             relayConfig = relay
             NSLog("[RemoteMac] Host WAN mode → relay %@:%d (end-to-end encrypted)", relay.host, Int(relay.port))
-            // WAN quality (tunable via env, no rebuild; restart Host after changing). Default: **native resolution + 7 Mbps** (clarity vs. responsiveness).
-            //   REMOTEMAC_WAN_MAXDIM   cap on the long side; 0/unset = native. On weak networks set 1920/1440 to save bandwidth
-            //   REMOTEMAC_WAN_BITRATE  bitrate in bps (default 7_000_000); still laggy → lower it (5000000/4000000); want sharper and the link can take it → raise it
-            //   REMOTEMAC_WAN_KEYFRAME keyframe interval in frames (default 60)
+            // WAN quality (Settings, or env; restart RemoteMac after changing). Default: **native resolution + 7 Mbps** (clarity vs. responsiveness).
+            //   Maximum resolution (REMOTEMAC_WAN_MAXDIM)  cap on the long side; 0 = native. On weak networks use 1920/1440 to save bandwidth
+            //   Bitrate (REMOTEMAC_WAN_BITRATE)            bps (default 7_000_000); still laggy → lower it (5000000/4000000); want sharper and the link can take it → raise it
+            //   REMOTEMAC_WAN_KEYFRAME                     keyframe interval in frames (default 60; env only)
             // ⚠️ Trade-off: bitrate is the main driver of latency. Higher is sharper but eats bandwidth; saturating the link causes bufferbloat that slows everything (input too).
             //    Resolution barely affects latency, only "sharpness at a given bitrate". The encoder has a DataRateLimits (1.5x) hard cap, plus the relay drops frames on slow links as a fallback.
-            let env = ProcessInfo.processInfo.environment
-            let wanBitrate = env["REMOTEMAC_WAN_BITRATE"].flatMap { Int($0) } ?? 7_000_000
-            let wanMaxDim = env["REMOTEMAC_WAN_MAXDIM"].flatMap { Int($0) } ?? 0
+            let env = AppSettings.environment
+            let wanBitrate = AppSettings.wanBitrate
+            let wanMaxDim = AppSettings.wanMaxDimension
             let wanKey = env["REMOTEMAC_WAN_KEYFRAME"].flatMap { Int($0) } ?? 60
             encoder.bitRate = wanBitrate
             encoder.maxKeyFrameInterval = wanKey
@@ -332,7 +332,7 @@ final class HostController: NSObject {
             NSLog("[RemoteMac] WAN quality: %@ + %dMbps", wanMaxDim > 0 ? "long side \(wanMaxDim)" : "native resolution", wanBitrate / 1_000_000)
             // Adaptive bitrate (opt-in). By default ceiling = start bitrate (protective: only lowers under congestion, never probes upward = no oscillation);
             // set REMOTEMAC_WAN_BITRATE_MAX to allow climbing to that cap when the network is good.
-            if env["REMOTEMAC_ADAPTIVE"] == "1" {
+            if AppSettings.adaptiveBitrate {
                 let floor = env["REMOTEMAC_WAN_BITRATE_MIN"].flatMap { Int($0) } ?? 2_000_000
                 let ceiling = env["REMOTEMAC_WAN_BITRATE_MAX"].flatMap { Int($0) } ?? wanBitrate
                 adaptive = AdaptiveBitrateController(start: wanBitrate, floor: floor, ceiling: ceiling)
@@ -477,6 +477,7 @@ final class HostController: NSObject {
                     AppLifecycle.setLaunchAtLogin(AppLifecycle.loginItemState == .disabled)
                 },
                 showWindow: { [weak self] in self?.showWindow() },
+                showSettings: { SettingsWindowController.shared.show() },
                 switchRole: { [weak self] in self?.switchRoleTapped() },
                 checkForUpdates: { MainActor.assumeIsolated { UpdateController.shared.checkForUpdates(nil) } },
                 quit: { [weak self] in self?.confirmQuit() }))
@@ -596,7 +597,7 @@ final class HostController: NSObject {
             secretLabel.stringValue = String(localized: "Read from configuration")
             secretLabel.font = .systemFont(ofSize: 13)
             secretLabel.textColor = .secondaryLabelColor
-            secretCaption.stringValue = String(localized: "Pairing secret (REMOTEMAC_SECRET / relay.conf)")
+            secretCaption.stringValue = String(localized: "Fixed pairing secret (from Settings or configuration)")
             regenerateButton.isHidden = true
         } else if !hasPairingSecret {
             secretLabel.stringValue = String(localized: "Keychain unavailable")

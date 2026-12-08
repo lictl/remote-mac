@@ -23,6 +23,39 @@
         }
       }
     },
+    "%@ Mbps": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ Mbps"
+          }
+        }
+      }
+    },
+    "%@ Mbps (default)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ Mbps(默认)"
+          }
+        }
+      }
+    },
+    "%@ pixels on the long side": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "长边 %@ 像素"
+          }
+        }
+      }
+    },
     "Accessibility": {
       "extractionState": "manual",
       "localizations": {
@@ -45,6 +78,17 @@
         }
       }
     },
+    "Ask every time": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每次询问"
+          }
+        }
+      }
+    },
     "Automation › System Events": {
       "extractionState": "manual",
       "localizations": {
@@ -52,6 +96,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "自动化 › 系统事件"
+          }
+        }
+      }
+    },
+    "Both Macs must use the same relay. See the README to run one.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "两台 Mac 须使用同一个中继。搭建方法见 README。"
           }
         }
       }
@@ -155,6 +210,17 @@
         }
       }
     },
+    "Connect over:": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接方式:"
+          }
+        }
+      }
+    },
     "Connected": {
       "extractionState": "manual",
       "localizations": {
@@ -228,6 +294,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在连接…"
+          }
+        }
+      }
+    },
+    "Connection": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接"
           }
         }
       }
@@ -386,6 +463,17 @@
         }
       }
     },
+    "Enter the address as host:port, for example relay.example.com:7777.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请按 主机:端口 填写地址,例如 relay.example.com:7777。"
+          }
+        }
+      }
+    },
     "Enter the pairing secret (shown in the Host window)": {
       "extractionState": "manual",
       "localizations": {
@@ -404,6 +492,50 @@
           "stringUnit": {
             "state": "translated",
             "value": "填入「%@」窗口上显示的配对口令"
+          }
+        }
+      }
+    },
+    "Fill the window height and pan at the edges": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面撑满窗口高度,鼠标到边缘时平移"
+          }
+        }
+      }
+    },
+    "Fixed pairing secret (from Settings or configuration)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "固定配对口令(来自设置或配置)"
+          }
+        }
+      }
+    },
+    "Fixed pairing secret:": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "固定配对口令:"
+          }
+        }
+      }
+    },
+    "General": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通用"
           }
         }
       }
@@ -551,6 +683,17 @@
         }
       }
     },
+    "Local network": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "局域网"
+          }
+        }
+      }
+    },
     "Local network · %@": {
       "extractionState": "manual",
       "localizations": {
@@ -573,6 +716,28 @@
         }
       }
     },
+    "Lower the bitrate automatically when the connection struggles": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网络不佳时自动降低码率"
+          }
+        }
+      }
+    },
+    "Maximum resolution over a relay:": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "经中继时的最大分辨率:"
+          }
+        }
+      }
+    },
     "Minimize": {
       "extractionState": "manual",
       "localizations": {
@@ -584,6 +749,28 @@
         }
       }
     },
+    "Most changes take effect after RemoteMac restarts.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "大部分更改在 RemoteMac 重新启动后生效。"
+          }
+        }
+      }
+    },
+    "Native": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原生"
+          }
+        }
+      }
+    },
     "No Host found on the local network yet. Make sure RemoteMac is open in Host mode on the other Mac and that both are on the same network.": {
       "extractionState": "manual",
       "localizations": {
@@ -591,6 +778,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "还没有发现局域网里的被控端。请确认对方已打开「RemoteMac」选『被控端』,且在同一网络。"
+          }
+        }
+      }
+    },
+    "None: use the generated secret": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无:使用自动生成的口令"
+          }
+        }
+      }
+    },
+    "Open RemoteMac as:": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 RemoteMac 时作为:"
           }
         }
       }
@@ -624,28 +833,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "配对口令(已记住「%@」的口令)"
-          }
-        }
-      }
-    },
-    "Pairing secret (REMOTEMAC_SECRET / relay.conf)": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "配对口令(REMOTEMAC_SECRET / relay.conf)"
-          }
-        }
-      }
-    },
-    "Pairing secret comes from REMOTEMAC_SECRET / relay.conf": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "配对口令来自 REMOTEMAC_SECRET / relay.conf"
           }
         }
       }
@@ -782,6 +969,17 @@
         }
       }
     },
+    "Relay address:": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中继地址:"
+          }
+        }
+      }
+    },
     "Relay disconnected, reconnecting…": {
       "extractionState": "manual",
       "localizations": {
@@ -793,6 +991,17 @@
         }
       }
     },
+    "Relay server": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中继服务器"
+          }
+        }
+      }
+    },
     "RemoteMac %@ is available": {
       "extractionState": "manual",
       "localizations": {
@@ -800,6 +1009,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "RemoteMac %@ 已发布"
+          }
+        }
+      }
+    },
+    "RemoteMac Settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RemoteMac 设置"
           }
         }
       }
@@ -903,6 +1123,17 @@
         }
       }
     },
+    "Replaces the generated secret. Enter the same long, random value on both Macs.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "替代自动生成的口令。请在两台 Mac 上填写同一个足够长的随机值。"
+          }
+        }
+      }
+    },
     "Restart RemoteMac": {
       "extractionState": "manual",
       "localizations": {
@@ -947,6 +1178,17 @@
         }
       }
     },
+    "Scroll speed:": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "滚动速度:"
+          }
+        }
+      }
+    },
     "Searching for Hosts on the local network…": {
       "extractionState": "manual",
       "localizations": {
@@ -965,6 +1207,28 @@
           "stringUnit": {
             "state": "translated",
             "value": "全选"
+          }
+        }
+      }
+    },
+    "Set by the environment variable %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已由环境变量 %@ 设定"
+          }
+        }
+      }
+    },
+    "Settings…": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "设置…"
           }
         }
       }
@@ -1020,6 +1284,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "跳过此版本"
+          }
+        }
+      }
+    },
+    "Smoother video (adds 25–160 ms of latency)": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面更流畅(增加 25–160 毫秒延迟)"
           }
         }
       }
@@ -1222,6 +1497,17 @@
         }
       }
     },
+    "The Macs find each other on the same network.": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "两台 Mac 在同一网络内自动发现对方。"
+          }
+        }
+      }
+    },
     "The old secret stops working immediately: the current connection drops and every Controller must enter the new secret to connect again.": {
       "extractionState": "manual",
       "localizations": {
@@ -1317,6 +1603,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ 是目前的最新版本。"
+          }
+        }
+      }
+    },
+    "Video bitrate over a relay:": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "经中继时的视频码率:"
           }
         }
       }
@@ -1431,17 +1728,6 @@
         }
       }
     },
-    "○ Waiting for a connection": {
-      "extractionState": "manual",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "○ 等待连接"
-          }
-        }
-      }
-    },
     "○ Waiting for a Controller": {
       "extractionState": "manual",
       "localizations": {
@@ -1449,6 +1735,17 @@
           "stringUnit": {
             "state": "translated",
             "value": "○ 等待控制端连接"
+          }
+        }
+      }
+    },
+    "○ Waiting for a connection": {
+      "extractionState": "manual",
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "○ 等待连接"
           }
         }
       }

@@ -102,30 +102,45 @@ enough). The relay only forwards encrypted data; it can't see the screen or the 
 
 1. On the server: `python3 server/remotemac-relay.py 7777`, and open TCP port 7777. A systemd
    unit is provided in [`server/remotemac-relay.service`](server/remotemac-relay.service).
-2. On **both** Macs, create `~/.remotemac/relay.conf` containing the relay address
-   (see [`server/relay.conf.example`](server/relay.conf.example)):
-   ```
-   your-relay-host:7777
-   ```
+2. On **both** Macs, open **Settings…**, set **Connect over** to **Relay server**, enter the
+   relay address (for example `your-relay-host:7777`) and click **Restart RemoteMac**. A
+   `~/.remotemac/relay.conf` containing the address also works
+   (see [`server/relay.conf.example`](server/relay.conf.example)).
 3. Open RemoteMac. The Host shows a 6-character **room code**; enter it on the Controller
    together with the pairing secret.
 
 ## Settings
 
-Most people don't need any of these. They are environment variables read at launch, for
-example `open --env REMOTEMAC_SMOOTH=1 -a RemoteMac`, or `launchctl setenv REMOTEMAC_SMOOTH 1`
-to apply them to every launch (including at login).
+Open **RemoteMac ▸ Settings…** (⌘,), or **Settings…** in the Host's menu bar menu. Most people
+don't need to change anything. Changes are saved at once; most take effect after you click
+**Restart RemoteMac**.
+
+| Setting | Effect |
+|---|---|
+| Open RemoteMac as | Ask every time, or skip the role picker and start as Host or Controller |
+| Connect over | Local network, or a relay server at `host:port` (replaces `relay.conf`) |
+| Fixed pairing secret | A fixed secret for both Macs instead of the generated one; use a long random value |
+| Scroll speed | Host: scroll speed multiplier (default `1`) |
+| Video bitrate / Maximum resolution over a relay | Host: default 7 Mbps at native resolution |
+| Lower the bitrate automatically | Host: reduce the bitrate when the connection struggles |
+| Fill the window height | Controller: fill the window height and pan at the edges instead of fitting the whole screen |
+| Smoother video | Controller: smoother video at the cost of 25–160 ms extra latency |
+
+Each setting can also be set with an environment variable, which wins over the Settings
+window (the window then shows it as read-only). For example
+`open --env REMOTEMAC_SMOOTH=1 -a RemoteMac`, or `launchctl setenv REMOTEMAC_SMOOTH 1` to apply
+it to every launch (including at login).
 
 | Variable | Effect |
 |---|---|
 | `REMOTEMAC_ROLE` | `host` or `client`: skip the role picker |
 | `REMOTEMAC_LAN` | `1`: ignore any relay configuration and use the local network |
-| `REMOTEMAC_RELAY` | `host:port` of your relay (instead of `relay.conf`) |
-| `REMOTEMAC_SECRET` | A fixed pairing secret for both Macs instead of the generated one; use a long random value |
-| `REMOTEMAC_SCROLL_SCALE` | Host: scroll speed multiplier (default `1`) |
-| `REMOTEMAC_FILL_HEIGHT` | Controller `1`: fill the window height and pan at the edges instead of fitting the whole screen |
-| `REMOTEMAC_SMOOTH` | Controller `1`: smoother video at the cost of 25–160 ms extra latency |
-| `REMOTEMAC_WAN_BITRATE`, `REMOTEMAC_WAN_MAXDIM` | Host: video bitrate (bps, default 7 Mbps) and maximum resolution over the relay |
+| `REMOTEMAC_RELAY` | `host:port` of your relay |
+| `REMOTEMAC_SECRET` | A fixed pairing secret for both Macs |
+| `REMOTEMAC_SCROLL_SCALE` | Host: scroll speed multiplier |
+| `REMOTEMAC_FILL_HEIGHT` | Controller `1`: fill the window height and pan at the edges |
+| `REMOTEMAC_SMOOTH` | Controller `1`: smoother video with extra latency |
+| `REMOTEMAC_WAN_BITRATE`, `REMOTEMAC_WAN_MAXDIM` | Host: video bitrate (bps) and maximum long side (pixels) over the relay |
 | `REMOTEMAC_ADAPTIVE` | Host `1`: lower the bitrate automatically when the connection struggles |
 
 ## Troubleshooting
@@ -136,8 +151,8 @@ to apply them to every launch (including at login).
   Host invalidates every Controller.
 - **The Host isn't in the list:** both Macs must be on the same network, and the Host must have
   **Allow remote control** turned on.
-- **Video feels laggy over the relay:** lower `REMOTEMAC_WAN_BITRATE` (for example `4000000`)
-  or `REMOTEMAC_WAN_MAXDIM` (for example `1920`) on the Host.
+- **Video feels laggy over the relay:** in **Settings…** on the Host, lower the video bitrate
+  (for example to 4 Mbps) or the maximum resolution (for example to 1920 pixels).
 
 ## Security
 

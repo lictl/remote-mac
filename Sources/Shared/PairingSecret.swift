@@ -5,7 +5,8 @@ import Security
 /// since protocol v2; there is no longer a degraded plaintext or room-code-derived mode).
 ///
 /// Source priority (same on both ends):
-///   1. Config: `REMOTEMAC_SECRET` / field 2 of `~/.remotemac/relay.conf` (power users, unattended setups);
+///   1. Config: `REMOTEMAC_SECRET` / the fixed secret in Settings / field 2 of `~/.remotemac/relay.conf`
+///      (power users, unattended setups);
 ///   2. Keychain: the host **generates** and stores one on first run; the client stores it after
 ///      the user pastes it once in the connect window.
 ///
@@ -45,6 +46,8 @@ enum PairingStore {
         /// The passphrase the client remembers (WAN; also the single entry older versions used
         /// on the LAN, kept as the fallback from before per-host storage).
         static let client = Account(rawValue: "client")
+        /// The fixed secret set in Settings for both roles (takes priority over the ones above).
+        static let fixed = Account(rawValue: "fixed")
         /// The passphrase the client remembers for one LAN host (keyed by its Bonjour service name).
         static func client(forHost hostID: String) -> Account { Account(rawValue: "client.host.\(hostID)") }
     }
@@ -74,6 +77,16 @@ enum PairingStore {
         }
         guard let data = item as? Data, let s = String(data: data, encoding: .utf8), !s.isEmpty else { return nil }
         return s
+    }
+
+    static func delete(_ account: Account) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account.rawValue,
+        ]
+        let status = SecItemDelete(query as CFDictionary)
+        if status != errSecSuccess && status != errSecItemNotFound { NSLog("[RemoteMac] Keychain delete failed: %d", status) }
     }
 
     @discardableResult

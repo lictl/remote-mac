@@ -5,11 +5,11 @@ import Foundation
 /// here; see `PairingSecret` (this file only reads config-file fields).
 ///
 /// **No built-in relay**: with nothing configured, connections use the LAN (Bonjour), which works out of the box with no server.
-/// For WAN use, point it at your **self-hosted** relay (see `server/remotemac-relay.py`). Sources (priority: env > `~/.remotemac/relay.conf`):
-///   Address: `REMOTEMAC_RELAY=ip:port` / relay.conf field 1 (unset → LAN)
-///   Passphrase: `REMOTEMAC_SECRET` / relay.conf field 2 (optional; if unset, the pairing passphrase in the Keychain is used, see `PairingSecret`)
+/// For WAN use, point it at your **self-hosted** relay (see `server/remotemac-relay.py`). Sources (priority: env > Settings > `~/.remotemac/relay.conf`):
+///   Address: `REMOTEMAC_RELAY=ip:port` / Settings / relay.conf field 1 (unset → LAN)
+///   Passphrase: `REMOTEMAC_SECRET` / Settings / relay.conf field 2 (optional; if unset, the pairing passphrase in the Keychain is used, see `PairingSecret`)
 ///   Fixed code: `REMOTEMAC_ROOM` (optional, for testing; empty by default → generated/entered dynamically)
-/// `REMOTEMAC_LAN=1` → force LAN Bonjour.
+/// `REMOTEMAC_LAN=1` or "Local network" in Settings → force LAN Bonjour.
 ///
 /// After connecting to the relay, the peer sends the handshake `ZKRELAY <HOST|CLIENT> <ROOM> <TOKEN>\n`; after that it is an end-to-end encrypted byte stream.
 /// TOKEN is derived from the pairing passphrase (`PairingKeys.relayToken`): the relay uses it to reject strangers who "only know the remote code",
@@ -21,28 +21,32 @@ struct RelayConfig {
     let room: String
 
     /// Parses the relay address (the room code is dynamic and not handled here).
-    /// No relay address configured explicitly (env `REMOTEMAC_RELAY` or field 1 of `~/.remotemac/relay.conf`) → nil → LAN Bonjour.
-    /// `REMOTEMAC_LAN=1` also forces nil. **No relay address is built in**: for WAN, point it at a self-hosted relay.
+    /// No relay address configured explicitly (env `REMOTEMAC_RELAY`, Settings, or field 1 of `~/.remotemac/relay.conf`) → nil → LAN Bonjour.
+    /// `REMOTEMAC_LAN=1` or "Local network" in Settings also forces nil. **No relay address is built in**: for WAN, point it at a self-hosted relay.
     static func load() -> RelayConfig? {
-        let env = ProcessInfo.processInfo.environment
+        let env = AppSettings.environment
         if env["REMOTEMAC_LAN"] == "1" { return nil }
 
-        guard let relay = clean(env["REMOTEMAC_RELAY"]) ?? fileField(0),
-              let (host, port) = parseAddr(relay) else { return nil }
+        let relay: String?
+        if let fromEnv = AppSettings.env(.relay) {
+            relay = fromEnv
+        } else {
+            relay = AppSettings.useRelay ? clean(AppSettings.relayAddress) : nil
+        }
+        guard let relay, let (host, port) = parseAddr(relay) else { return nil }
 
         let room = clean(env["REMOTEMAC_ROOM"]) ?? ""
         return RelayConfig(host: host, port: port, room: room)
     }
 
-    /// The end-to-end passphrase set explicitly in config: `REMOTEMAC_SECRET` / relay.conf field 2 (used for both LAN and WAN).
+    /// The end-to-end passphrase set explicitly in config: `REMOTEMAC_SECRET` / Settings / relay.conf field 2 (used for both LAN and WAN).
     /// Unset → nil, and `PairingSecret` falls back to the pairing passphrase in the Keychain.
     static func configuredSecret() -> String? {
-        let env = ProcessInfo.processInfo.environment
-        return clean(env["REMOTEMAC_SECRET"]) ?? clean(fileField(1))
+        AppSettings.env(.secret) ?? clean(AppSettings.fixedSecret) ?? clean(fileField(1))
     }
 
     /// Field `index` of the first effective line of relay.conf (space-separated; # comments and blank lines skipped). nil if absent.
-    private static func fileField(_ index: Int) -> String? {
+    static func fileField(_ index: Int) -> String? {
         let path = (NSHomeDirectory() as NSString).appendingPathComponent(".remotemac/relay.conf")
         guard let content = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
         for raw in content.split(separator: "\n") {
@@ -53,6 +57,9 @@ struct RelayConfig {
         }
         return nil
     }
+
+    /// Whether `s` is a valid `host:port` relay address.
+    static func isValidAddress(_ s: String) -> Bool { parseAddr(s.trimmingCharacters(in: .whitespaces)) != nil }
 
     private static func parseAddr(_ s: String) -> (String, UInt16)? {
         let parts = s.split(separator: ":")
