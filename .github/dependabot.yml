@@ -1,0 +1,21 @@
+# Dependabot: weekly version updates for the GitHub Actions used in .github/workflows.
+#
+# The other dependencies aren't covered: the relay (server/remotemac-relay.py) uses only the
+# Python standard library, and the one Swift package (AppUpdater) is pinned in project.yml, which
+# Dependabot can't read (it needs a checked-in Package.swift or Package.resolved). Bump that pin
+# by hand.
+#
+# Commit subjects and PR titles must follow Conventional Commits (scripts/check-commits.sh), so
+# updates use "ci(deps): bump …", which the release notes leave out.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      github-actions:
+        patterns: ["*"]
