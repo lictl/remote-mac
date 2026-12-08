@@ -9,7 +9,7 @@ RemoteMac's protocol (version 2) is implemented in `Sources/Shared/SecureChannel
 The Host generates a secret of the form `XXXXX-XXXXX-XXXXX-XXXXX`: 20 characters from a
 31-letter alphabet, about 99 bits. It's stored in the Host's Keychain and shown in the Host
 window. A Controller stores it in its own Keychain after the first successful connection, one
-entry per Host. `REMOTEMAC_SECRET` or the second field of `relay.conf` can set a fixed secret
+entry per Host. A fixed secret in Settings or the second field of `relay.conf` can set a fixed secret
 instead; it's compared case-insensitively, ignoring spaces and `-`.
 
 Encryption can't be turned off, and the secret is never sent over the network.

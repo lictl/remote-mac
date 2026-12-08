@@ -12,7 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var installingUpdate = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Role source: env (REMOTEMAC_ROLE=host/client) > remembered host role > role picker.
+        // Role source: developer switch REMOTEMAC_ROLE=host/client > remembered role > role picker.
         // A remembered host = resident service: after launch at login or the system's "quit and
         // reopen" it silently returns to serving from the menu bar.
         // Unit tests use this app as their host: start no role (otherwise a remembered host would
@@ -41,7 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The role to enter at launch (main.swift also uses it to set the activation policy early, so the host doesn't flash a Dock icon).
     static var launchRole: AppLifecycle.Role? {
         if isRunningUnitTests { return nil }
-        switch AppSettings.env(.role) {
+        switch AppSettings.environment["REMOTEMAC_ROLE"] {
         case "host":   return .host
         case "client": return .client
         default:       return AppLifecycle.savedRole

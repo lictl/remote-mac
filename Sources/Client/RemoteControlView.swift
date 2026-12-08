@@ -10,7 +10,7 @@ import Carbon.HIToolbox // kVK_* modifier virtual key codes
 /// aspect preserved, black bars in the spare space); the whole remote screen is always visible, no panning.
 /// On the first frame the session window is resized to the picture's aspect ratio (ClientController), so
 /// the bars are usually small.
-/// `REMOTEMAC_FILL_HEIGHT=1` restores the old mode: height fills the window, extra width overflows both
+/// "Fill the window height" in Settings restores the old mode: height fills the window, extra width overflows both
 /// sides, and moving the mouse to the left/right edge pans horizontally.
 /// The content rect (where we draw) and click normalization (where we click) share the same `ContentLayout`
 /// geometry → clicks stay aligned after scaling/panning.
@@ -44,7 +44,7 @@ final class RemoteControlView: PreviewView {
     private var cursorLayer: CALayer?
     private var localCursorHidden = false
 
-    /// The old "fill height + edge pan" mode (Settings / `REMOTEMAC_FILL_HEIGHT=1`); the default is aspect-fit to the window. Read once per launch.
+    /// The old "fill height + edge pan" mode (Settings); the default is aspect-fit to the window. Read once per launch.
     static let fillHeightMode = AppSettings.fillHeight
 
     override init(frame frameRect: NSRect) {

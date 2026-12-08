@@ -2,8 +2,7 @@ import AppKit
 
 /// The Settings window (app menu ▸ Settings… / ⌘, and the Host's menu bar menu). Edits
 /// `AppSettings` and the remembered launch role. Every change is saved at once; most are read
-/// when a role starts, so a footer offers to restart RemoteMac. A setting that a `REMOTEMAC_*`
-/// environment variable overrides is shown disabled with the variable's name.
+/// when a role starts, so a footer offers to restart RemoteMac.
 final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
     static let shared = SettingsWindowController()
 
@@ -81,34 +80,30 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
             headerRows.append(rows.count)
             rows.append([l, NSGridCell.emptyContentView])
         }
-        func row(_ label: String?, _ control: NSView, _ variables: [AppSettings.Variable] = []) {
+        func row(_ label: String?, _ control: NSView) {
             rows.append([label.map { NSTextField(labelWithString: $0) } ?? NSGridCell.emptyContentView, control])
-            if let v = variables.first(where: AppSettings.isOverridden) {
-                setEnabled(control, false)
-                rows.append([NSGridCell.emptyContentView, note(String(localized: "Set by the environment variable \(v.rawValue)"))])
-            }
         }
 
         section(String(localized: "General"))
-        row(String(localized: "Open RemoteMac as:"), rolePopup, [.role])
+        row(String(localized: "Open RemoteMac as:"), rolePopup)
         section(String(localized: "Connection"))
-        row(String(localized: "Connect over:"), networkPopup, [.lan, .relay])
-        row(String(localized: "Relay address:"), relayField, [.lan, .relay])
+        row(String(localized: "Connect over:"), networkPopup)
+        row(String(localized: "Relay address:"), relayField)
         rows.append([NSGridCell.emptyContentView, relayNote])
-        row(String(localized: "Fixed pairing secret:"), secretField, [.secret])
+        row(String(localized: "Fixed pairing secret:"), secretField)
         rows.append([NSGridCell.emptyContentView,
                      note(String(localized: "Replaces the generated secret. Enter the same long, random value on both Macs."))])
         section(String(localized: "Host"))
-        row(String(localized: "Scroll speed:"), scrollRow, [.scrollScale])
-        row(String(localized: "Video bitrate over a relay:"), bitratePopup, [.wanBitrate])
-        row(String(localized: "Maximum resolution over a relay:"), resolutionPopup, [.wanMaxDimension])
-        row(nil, adaptiveBox, [.adaptive])
-        row(nil, keepAwakeBox, [.keepAwake])
+        row(String(localized: "Scroll speed:"), scrollRow)
+        row(String(localized: "Video bitrate over a relay:"), bitratePopup)
+        row(String(localized: "Maximum resolution over a relay:"), resolutionPopup)
+        row(nil, adaptiveBox)
+        row(nil, keepAwakeBox)
         rows.append([NSGridCell.emptyContentView,
                      note(String(localized: "Stops idle sleep of the Mac and its display, so you can still connect and the picture keeps moving. Closing the lid or choosing Sleep still sleeps."))])
         section(String(localized: "Controller"))
-        row(nil, fillHeightBox, [.fillHeight])
-        row(nil, smoothBox, [.smooth])
+        row(nil, fillHeightBox)
+        row(nil, smoothBox)
 
         let grid = NSGridView(views: rows)
         grid.rowSpacing = 8
@@ -166,11 +161,6 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
         return l
     }
 
-    private func setEnabled(_ view: NSView, _ enabled: Bool) {
-        if let c = view as? NSControl { c.isEnabled = enabled }
-        view.subviews.forEach { setEnabled($0, enabled) }
-    }
-
     private static func resolutionTitle(_ v: Int) -> String {
         v == 0 ? String(localized: "Native") : String(localized: "\(String(v)) pixels on the long side")
     }
@@ -183,7 +173,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
 
     // MARK: - Values
 
-    /// Fills the controls from the current settings (the environment may override some).
+    /// Fills the controls from the current settings.
     private func load() {
         switch AppDelegate.launchRole {
         case .host: rolePopup.selectItem(at: 1)
@@ -191,11 +181,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
         case nil: rolePopup.selectItem(at: 0)
         }
 
-        let relay = RelayConfig.load()
-        networkPopup.selectItem(at: relay != nil || (AppSettings.useRelay && !AppSettings.isOverridden(.lan)) ? 1 : 0)
-        relayField.stringValue = AppSettings.env(.relay) ?? AppSettings.relayAddress
-        secretField.stringValue = AppSettings.env(.secret) ?? AppSettings.fixedSecret
-        if AppSettings.isOverridden(.secret) { secretField.stringValue = "••••••••" }
+        networkPopup.selectItem(at: AppSettings.useRelay ? 1 : 0)
+        relayField.stringValue = AppSettings.relayAddress
+        secretField.stringValue = AppSettings.fixedSecret
         updateRelayState()
 
         scrollSlider.doubleValue = AppSettings.scrollScale
@@ -223,9 +211,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
     }
 
     private func updateRelayState() {
-        let overridden = AppSettings.isOverridden(.lan) || AppSettings.isOverridden(.relay)
         let useRelay = networkPopup.indexOfSelectedItem == 1
-        relayField.isEnabled = useRelay && !overridden
+        relayField.isEnabled = useRelay
         let address = relayField.stringValue.trimmingCharacters(in: .whitespaces)
         if !useRelay {
             relayNote.stringValue = String(localized: "The Macs find each other on the same network.")

@@ -21,7 +21,7 @@ final class EventInjector {
     private var held = HeldInputTracker()
     /// Fractional remainder of pixel scrolling (trackpad deltas are often fractions like 0.5px; the integer part is injected, the rest carries over).
     private var scrollRemainder = (x: 0.0, y: 0.0)
-    /// Scroll sensitivity multiplier (Settings / `REMOTEMAC_SCROLL_SCALE`, default 1 = same feel as on the controller itself).
+    /// Scroll sensitivity multiplier (Settings, default 1 = same feel as on the controller itself).
     /// Read per session so a change in Settings applies to the next connection.
     private var scrollScale = AppSettings.scrollScale
 
