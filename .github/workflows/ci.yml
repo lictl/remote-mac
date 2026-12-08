@@ -19,7 +19,7 @@ jobs:
     # Needs Xcode 16+ (XcodeGen's project format; Xcode 15.4 fails with "format (77)").
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Show toolchain
         run: |
