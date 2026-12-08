@@ -142,6 +142,7 @@ it to every launch (including at login).
 | `REMOTEMAC_SMOOTH` | Controller `1`: smoother video with extra latency |
 | `REMOTEMAC_WAN_BITRATE`, `REMOTEMAC_WAN_MAXDIM` | Host: video bitrate (bps) and maximum long side (pixels) over the relay |
 | `REMOTEMAC_ADAPTIVE` | Host `1`: lower the bitrate automatically when the connection struggles |
+| `REMOTEMAC_KEEP_AWAKE` | Host `0`: let the Mac idle-sleep (default `1`: keep it and its display awake) |
 
 ## Troubleshooting
 

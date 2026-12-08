@@ -5,8 +5,10 @@ import Foundation
 /// no host on the relay at all and the connection fails; and display sleep makes ScreenCaptureKit
 /// stop delivering frames (the compositor stops drawing) → frozen picture.
 ///
-/// Built on `ProcessInfo.beginActivity`; active while the token is held. `end()` or releasing the
-/// token restores the normal power policy.
+/// Built on `ProcessInfo.beginActivity`, an IOKit power assertion owned by this process; active
+/// while the token is held. `end()` or releasing the token restores the normal power policy, and
+/// macOS drops the assertion itself when the process exits or crashes, so unlike a `caffeinate`
+/// child process nothing can outlive the app.
 /// Note: this only blocks **idle** sleep; closing the lid or choosing "Sleep" still sleeps
 /// (intended: we don't override the user's explicit intent).
 final class SleepInhibitor {

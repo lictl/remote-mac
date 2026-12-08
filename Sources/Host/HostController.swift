@@ -15,7 +15,7 @@ final class HostController: NSObject {
     private let injector = EventInjector()
     /// Audio packing: AAC by default (saves WAN bandwidth); `REMOTEMAC_AUDIO_PCM=1` falls back to uncompressed Float32.
     private let audioPacker = AudioPacker(useAAC: ProcessInfo.processInfo.environment["REMOTEMAC_AUDIO_PCM"] != "1")
-    /// Prevents idle sleep: as a remote-control host this Mac must stay awake (see SleepInhibitor). Held for the whole run.
+    /// Prevents idle sleep while the Host runs, if "Keep this Mac awake" is on (see SleepInhibitor).
     private let sleepInhibitor = SleepInhibitor()
     /// Bidirectional clipboard sync (plain text).
     private let clipboardSync = ClipboardSync()
@@ -275,8 +275,13 @@ final class HostController: NSObject {
 
         window.center()
         // Accessibility/Screen Recording requests are all handled by the permission guide (no system dialogs at launch anymore).
-        // Always-on remote control: prevent system/display idle sleep (otherwise the Studio sleeps while you're away, can't be reached, and capture stalls).
-        sleepInhibitor.begin(reason: "RemoteMac: Host service running")
+        // Always-on remote control: prevent system/display idle sleep (otherwise the Mac sleeps while you're away, can't be reached, and capture stalls).
+        // The setting can be switched in Settings while the Host runs.
+        applyKeepAwake()
+        keepAwakeObserver = NotificationCenter.default.addObserver(
+            forName: AppSettings.keepAwakeDidChange, object: nil, queue: .main) { [weak self] _ in
+            self?.applyKeepAwake()
+        }
 
         // "Controller connected" = a session authenticated with the pairing passphrase (same meaning on LAN/WAN; a bare TCP/relay connection doesn't count).
         server.onSessionStarted = { [weak self] in
@@ -522,7 +527,20 @@ final class HostController: NSObject {
         encoder.stop()
         server.stop(waitUntilDone: true)   // wait for the session-ended callback (releasing keys held on the host) before returning
         clipboardSync.stop()
+        if let keepAwakeObserver { NotificationCenter.default.removeObserver(keepAwakeObserver) }
+        keepAwakeObserver = nil
         sleepInhibitor.end()
+    }
+
+    private var keepAwakeObserver: NSObjectProtocol?
+
+    /// Holds or releases the sleep assertion to match the "Keep this Mac awake" setting.
+    private func applyKeepAwake() {
+        if AppSettings.keepAwake {
+            sleepInhibitor.begin(reason: "RemoteMac: Host service running")
+        } else {
+            sleepInhibitor.end()
+        }
     }
     /// The host must stay resident: the top-level AppDelegate uses this to keep running when the window closes.
     var staysResidentOnWindowClose: Bool { true }

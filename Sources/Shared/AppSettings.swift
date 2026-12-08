@@ -25,6 +25,7 @@ enum AppSettings {
         case wanBitrate = "REMOTEMAC_WAN_BITRATE"
         case wanMaxDimension = "REMOTEMAC_WAN_MAXDIM"
         case adaptive = "REMOTEMAC_ADAPTIVE"
+        case keepAwake = "REMOTEMAC_KEEP_AWAKE"
     }
 
     /// The non-empty value of an environment variable, or nil.
@@ -69,6 +70,10 @@ enum AppSettings {
     private static let wanBitrateKey = "remotemac.settings.wanBitrate"
     private static let wanMaxDimensionKey = "remotemac.settings.wanMaxDimension"
     private static let adaptiveKey = "remotemac.settings.adaptiveBitrate"
+    private static let keepAwakeKey = "remotemac.settings.keepAwake"
+
+    /// Posted when `keepAwake` changes in Settings, so a running Host applies it at once.
+    static let keepAwakeDidChange = Notification.Name("remotemac.settings.keepAwakeDidChange")
 
     static let scrollScaleRange: ClosedRange<Double> = 0.25...5
     static let defaultWANBitrate = 7_000_000
@@ -101,6 +106,19 @@ enum AppSettings {
     static var adaptiveBitrate: Bool {
         get { flag(.adaptive, adaptiveKey) }
         set { defaults.set(newValue, forKey: adaptiveKey) }
+    }
+
+    /// Host: keep this Mac and its display from idle sleep while the Host runs. On by default:
+    /// a sleeping Host can't be reached, and display sleep freezes the picture.
+    static var keepAwake: Bool {
+        get {
+            if let v = env(.keepAwake) { return v == "1" }
+            return defaults.object(forKey: keepAwakeKey) as? Bool ?? true
+        }
+        set {
+            defaults.set(newValue, forKey: keepAwakeKey)
+            NotificationCenter.default.post(name: keepAwakeDidChange, object: nil)
+        }
     }
 
     // MARK: - Controller

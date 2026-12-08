@@ -18,6 +18,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
     private var bitratePopup: NSPopUpButton!
     private var resolutionPopup: NSPopUpButton!
     private var adaptiveBox: NSButton!
+    private var keepAwakeBox: NSButton!
     private var fillHeightBox: NSButton!
     private var smoothBox: NSButton!
     private var restartButton: NSButton!
@@ -68,6 +69,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
         bitratePopup = popup([], #selector(bitrateChanged))
         resolutionPopup = popup(Self.resolutionChoices.map(Self.resolutionTitle), #selector(resolutionChanged))
         adaptiveBox = checkbox(String(localized: "Lower the bitrate automatically when the connection struggles"), #selector(adaptiveChanged))
+        keepAwakeBox = checkbox(String(localized: "Keep this Mac awake while the Host runs"), #selector(keepAwakeChanged))
         fillHeightBox = checkbox(String(localized: "Fill the window height and pan at the edges"), #selector(fillHeightChanged))
         smoothBox = checkbox(String(localized: "Smoother video (adds 25–160 ms of latency)"), #selector(smoothChanged))
 
@@ -101,6 +103,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
         row(String(localized: "Video bitrate over a relay:"), bitratePopup, [.wanBitrate])
         row(String(localized: "Maximum resolution over a relay:"), resolutionPopup, [.wanMaxDimension])
         row(nil, adaptiveBox, [.adaptive])
+        row(nil, keepAwakeBox, [.keepAwake])
+        rows.append([NSGridCell.emptyContentView,
+                     note(String(localized: "Stops idle sleep of the Mac and its display, so you can still connect and the picture keeps moving. Closing the lid or choosing Sleep still sleeps."))])
         section(String(localized: "Controller"))
         row(nil, fillHeightBox, [.fillHeight])
         row(nil, smoothBox, [.smooth])
@@ -212,6 +217,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
         resolutionPopup.selectItem(withTitle: Self.resolutionTitle(maxDim))
 
         adaptiveBox.state = AppSettings.adaptiveBitrate ? .on : .off
+        keepAwakeBox.state = AppSettings.keepAwake ? .on : .off
         fillHeightBox.state = AppSettings.fillHeight ? .on : .off
         smoothBox.state = AppSettings.smoothPlayback ? .on : .off
     }
@@ -277,6 +283,8 @@ final class SettingsWindowController: NSObject, NSWindowDelegate, NSTextFieldDel
     }
 
     @objc private func adaptiveChanged() { AppSettings.adaptiveBitrate = adaptiveBox.state == .on; changed() }
+    /// Takes effect at once (a running Host observes it), so no restart is offered.
+    @objc private func keepAwakeChanged() { AppSettings.keepAwake = keepAwakeBox.state == .on }
     @objc private func fillHeightChanged() { AppSettings.fillHeight = fillHeightBox.state == .on; changed() }
     @objc private func smoothChanged() { AppSettings.smoothPlayback = smoothBox.state == .on; changed() }
 
