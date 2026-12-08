@@ -110,12 +110,12 @@ to `main`, on `macos-latest`.
 ## Project layout
 
 ```
-Sources/App      entry point, role picker, lifecycle (login item, relaunch),
+Sources/App      entry point, role picker, Settings window, lifecycle (login item, relaunch),
                  String Catalogs (Localizable / InfoPlist .xcstrings)
 Sources/Host     capture, HEVC encode, audio, input injection, server,
                  menu bar, permission guide
 Sources/Client   connection, Host discovery, decode/display, input & gesture capture
-Sources/Shared   wire protocol, crypto, codecs, framing, pacing, config
+Sources/Shared   wire protocol, crypto, codecs, framing, pacing, settings and config
 Tests            unit tests + opt-in network integration tests
 server           remotemac-relay.py (asyncio relay), systemd unit, relay.conf.example
 scripts          release.sh (build/sign/notarize), developer-id.sh (certificate), app icon

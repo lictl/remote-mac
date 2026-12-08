@@ -20,6 +20,10 @@ enum AppMenu {
                                      action: #selector(UpdateController.checkForUpdates(_:)), keyEquivalent: "")
         update.target = MainActor.assumeIsolated { UpdateController.shared }   // called by main.swift on the main thread
         appMenu.addItem(NSMenuItem.separator())
+        let settings = appMenu.addItem(withTitle: String(localized: "Settings…"),
+                                       action: #selector(SettingsWindowController.show(_:)), keyEquivalent: ",")
+        settings.target = SettingsWindowController.shared
+        appMenu.addItem(NSMenuItem.separator())
         appMenu.addItem(withTitle: String(localized: "Hide \(appName)"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthers = appMenu.addItem(withTitle: String(localized: "Hide Others"), action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
         hideOthers.keyEquivalentModifierMask = [.command, .option]

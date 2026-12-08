@@ -44,8 +44,8 @@ final class RemoteControlView: PreviewView {
     private var cursorLayer: CALayer?
     private var localCursorHidden = false
 
-    /// The old "fill height + edge pan" mode (`REMOTEMAC_FILL_HEIGHT=1`); the default is aspect-fit to the window.
-    static let fillHeightMode = ProcessInfo.processInfo.environment["REMOTEMAC_FILL_HEIGHT"] == "1"
+    /// The old "fill height + edge pan" mode (Settings / `REMOTEMAC_FILL_HEIGHT=1`); the default is aspect-fit to the window. Read once per launch.
+    static let fillHeightMode = AppSettings.fillHeight
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)

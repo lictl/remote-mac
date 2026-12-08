@@ -41,7 +41,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The role to enter at launch (main.swift also uses it to set the activation policy early, so the host doesn't flash a Dock icon).
     static var launchRole: AppLifecycle.Role? {
         if isRunningUnitTests { return nil }
-        switch ProcessInfo.processInfo.environment["REMOTEMAC_ROLE"] {
+        switch AppSettings.env(.role) {
         case "host":   return .host
         case "client": return .client
         default:       return AppLifecycle.savedRole

@@ -43,7 +43,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
 
     /// Base WAN relay config (address + passphrase); each connection derives from it via `with(room:)`. nil = LAN (no code needed).
     private var relayConfigBase: RelayConfig?
-    /// Passphrase comes from config (REMOTEMAC_SECRET / relay.conf) → the input field is disabled.
+    /// Passphrase comes from config (Settings / REMOTEMAC_SECRET / relay.conf) → the input field is disabled.
     private var secretFromConfig = false
     /// Passphrase used for this attempt; written to the Keychain only after auth succeeds (wrong ones are not stored).
     private var attemptSecret: String?
@@ -707,7 +707,7 @@ final class ClientController: NSObject, NSWindowDelegate, NSTextFieldDelegate {
             secretField.stringValue = ""
             secretField.placeholderString = String(localized: "Read from configuration")
             secretField.isEnabled = false
-            secretCaption.stringValue = String(localized: "Pairing secret comes from REMOTEMAC_SECRET / relay.conf")
+            secretCaption.stringValue = String(localized: "Fixed pairing secret (from Settings or configuration)")
         } else {
             secretFromConfig = false
             secretField.stringValue = (try? PairingStore.load(.client)) ?? ""

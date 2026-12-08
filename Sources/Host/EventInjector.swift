@@ -21,11 +21,9 @@ final class EventInjector {
     private var held = HeldInputTracker()
     /// Fractional remainder of pixel scrolling (trackpad deltas are often fractions like 0.5px; the integer part is injected, the rest carries over).
     private var scrollRemainder = (x: 0.0, y: 0.0)
-    /// Scroll sensitivity multiplier (`REMOTEMAC_SCROLL_SCALE`, default 1 = same feel as on the controller itself).
-    private static let scrollScale: Double = {
-        let v = ProcessInfo.processInfo.environment["REMOTEMAC_SCROLL_SCALE"].flatMap(Double.init) ?? 1
-        return v.isFinite && v > 0 ? min(v, 10) : 1
-    }()
+    /// Scroll sensitivity multiplier (Settings / `REMOTEMAC_SCROLL_SCALE`, default 1 = same feel as on the controller itself).
+    /// Read per session so a change in Settings applies to the next connection.
+    private var scrollScale = AppSettings.scrollScale
 
     /// Injects one event. Called only on HostServer's internal queue (same thread as `releaseAll`, so state needs no lock).
     func inject(_ event: InputEvent) {
@@ -56,8 +54,8 @@ final class EventInjector {
             // Must clamp first: `Int32(_: Double)` traps on NaN/Inf/out-of-Int32-range values.
             // This is a network payload; bad values must not crash the host. ±10000 per event is far beyond real scrolling.
             guard dx.isFinite, dy.isFinite else { return }
-            let sx = min(max(dx * Self.scrollScale, -10_000), 10_000)
-            let sy = min(max(dy * Self.scrollScale, -10_000), 10_000)
+            let sx = min(max(dx * scrollScale, -10_000), 10_000)
+            let sy = min(max(dy * scrollScale, -10_000), 10_000)
             postScroll(dx: sx, dy: sy, precise: precise, phase: phase, momentum: momentum)
 
         case .key(let keyCode, let down, let modifiers):
@@ -106,6 +104,7 @@ final class EventInjector {
         let releases = held.releaseAll()
         if !releases.isEmpty { NSLog("[RemoteMac] Session ended, releasing %d held keys/mouse buttons", releases.count) }
         releases.forEach(inject)
+        scrollScale = AppSettings.scrollScale   // pick up a change made in Settings for the next session
     }
 
     /// Switches Spaces on the host.

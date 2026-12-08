@@ -29,8 +29,8 @@ import CoreMedia
 /// Only "large disturbances (|error| > 200ms, pause/burst refill)" and renderer failure hard
 /// re-anchor (rare; one jump is acceptable).
 class PreviewView: NSView {
-    /// Jitter-buffer mode switch (`REMOTEMAC_SMOOTH=1`); low latency by default.
-    static let smoothPlayback = ProcessInfo.processInfo.environment["REMOTEMAC_SMOOTH"] == "1"
+    /// Jitter-buffer mode switch (Settings / `REMOTEMAC_SMOOTH=1`); low latency by default. Read once per launch.
+    static let smoothPlayback = AppSettings.smoothPlayback
 
     private let displayLayer = AVSampleBufferDisplayLayer()
     private let synchronizer = AVSampleBufferRenderSynchronizer()
